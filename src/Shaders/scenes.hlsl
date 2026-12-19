@@ -1,0 +1,694 @@
+// ASCII-Hintergrund – Szenen-Shader
+//
+// Zwei Durchgänge:
+//   PSScene  rechnet pro Zeichenzelle Licht-Farbe (rgb) und Zeichen-Nummer (a)
+//   PSGlyph  setzt für jedes Pixel das Zeichen aus dem Schrift-Atlas ein und legt
+//            ein weiches Leuchten (aus verkleinerten Stufen des Gitters) darunter.
+// Vorangestellt werden: #define SCENE n und je Zeichensatz #define RAMPk float2(start, anzahl).
+
+cbuffer Params : register(b0)
+{
+    float2 WinSize;      // Größe dieses Fensters in Pixeln
+    float2 WinOffset;    // Lage des Fensters in der Gesamtfläche
+    float2 CanvasSize;   // Gesamtfläche (bei "Spannen" beide Bildschirme)
+    float2 CellSize;     // Größe einer Zeichenzelle in Pixeln
+    float2 FirstCell;    // erste Zelle, die dieses Fenster berührt
+    float2 GridSize;     // Anzahl Zellen dieses Fensters
+    float  Time;         // Sekunden (mit Tempo verrechnet)
+    float  Brightness;
+    float  Glow;
+    float  Seed;
+    float2 VideoSize;    // Größe des Videobilds (0 = kein Video)
+    float  VideoShore;   // wo im Video die Brandung liegt (Anteil der Breite)
+    float  VideoMag;     // Vergrößerung
+    float  VideoFrame;   // aktuelle Bildnummer im Video (gebrochen)
+    float  VideoFrames;  // Anzahl Bilder
+    float2 VideoVel;     // Wellenlauf draußen (Videopixel je Bild)
+    float  Bloom;        // zusätzlicher Schein nur um sehr helle Stellen (0 = aus)
+    float3 Pad;
+    float4 Dock;         // Steg (nur Koi-Teich)
+};
+
+Texture2D<float>  Atlas : register(t0);
+Texture2D<float4> Grid  : register(t1);
+SamplerState      Lin   : register(s0);
+
+static const float PI = 3.14159265;
+#define BLOOM_FROM 0.38
+
+float4 VS(uint id : SV_VertexID) : SV_Position
+{
+    float2 uv = float2((id << 1) & 2, id & 2);
+    return float4(uv * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);
+}
+
+// ---------------------------------------------------------------- Werkzeuge
+
+float hash12(float2 p)
+{
+    float3 p3 = frac(float3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return frac((p3.x + p3.y) * p3.z);
+}
+
+float vnoise(float2 p)
+{
+    float2 i = floor(p);
+    float2 f = frac(p);
+    float2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    float a = hash12(i);
+    float b = hash12(i + float2(1.0, 0.0));
+    float c = hash12(i + float2(0.0, 1.0));
+    float d = hash12(i + float2(1.0, 1.0));
+    return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
+}
+
+static const float2x2 OCT = float2x2(1.6, 1.2, -1.2, 1.6);
+
+float fbm(float2 p)
+{
+    float v = 0.0, a = 0.5;
+    [unroll] for (int i = 0; i < 5; i++) { v += a * vnoise(p); p = mul(OCT, p); a *= 0.5; }
+    return v / 0.97;
+}
+
+float fbm3(float2 p)
+{
+    float v = 0.0, a = 0.5;
+    [unroll] for (int i = 0; i < 3; i++) { v += a * vnoise(p); p = mul(OCT, p); a *= 0.5; }
+    return v / 0.875;
+}
+
+float2x2 rot(float a)
+{
+    float c = cos(a), s = sin(a);
+    return float2x2(c, -s, s, c);
+}
+
+// Zeichen aus einem Zeichensatz wählen: v in (0..1] -> dünnes .. dichtes Zeichen
+float pick(float2 ramp, float v)
+{
+    return ramp.x + min(ramp.y - 1.0, floor(saturate(v) * ramp.y));
+}
+
+// Einfacher Fall: Dichte v bestimmt Zeichen und Helligkeit; darunter nur Dunst fürs Leuchten
+void shade(float v, float3 hue, float2 ramp, float jitter, out float3 col, out float glyph)
+{
+    if (v < 0.06) { col = hue * v * 0.45; glyph = 0.0; return; }
+    glyph = pick(ramp, v + jitter);
+    col = hue * (0.30 + 0.95 * v);
+}
+
+// ---------------------------------------------------------------- 0: Brandung (aus dem Strandvideo)
+// RAMP0 Wasser, RAMP1 Schaum, RAMP2 Sand, RAMP3 Funkeln
+//
+// Das Video zeigt den Strand von oben: links Sand, rechts Meer, die Küste läuft senkrecht.
+// Es wird so gedreht, dass die Küste diagonal von unten links nach oben rechts über die
+// ganze Fläche läuft (Meer oben links, Sand unten rechts) – wie im Vorbild.
+//
+// Das ganze Video liegt als Bilderstapel vor. Damit lässt es sich ohne Spiegelung erweitern:
+//  - Hinter dem rechten Videorand (weiter draußen auf dem Meer) steht, was in einigen Sekunden
+//    am Rand ankommt. Die Wellen laufen so von hinten heran und werden dabei heller.
+//  - Entlang der Küste folgen Abschnitte desselben Videos mit Zeitversatz aufeinander; wo sie
+//    sich überlappen, werden sie so gemischt, dass die Kontraste erhalten bleiben.
+
+#if SCENE == 0
+Texture2DArray<float>  VideoY  : register(t2);   // Helligkeit, ein Bild je Ebene
+Texture2DArray<float2> VideoUV : register(t3);   // Farbe (halbe Größe)
+
+// Video-Farbraum BT.709, eingeschränkter Wertebereich
+float3 Nv12ToRgb(float y, float2 uv)
+{
+    y = (y - 16.0 / 255.0) * (255.0 / 219.0);
+    uv = (uv - 128.0 / 255.0) * (255.0 / 224.0);
+    return saturate(float3(y + 1.5748 * uv.y, y - 0.1873 * uv.x - 0.4681 * uv.y, y + 1.8556 * uv.x));
+}
+
+#define LO          0.25    // Helligkeit, ab der überhaupt etwas zu sehen ist
+#define HI          0.92    // Helligkeit, ab der alles weiß ist
+#define LC          1.00    // Kantenschärfe (Detail im Schaum)
+#define F0          0.58    // ab hier Schaum
+#define F1          1.05
+#define SAND_GAIN   1.70
+#define WATER_GAIN  1.00
+#define WATER_GAMMA 1.20
+
+#define EDGE        0.90    // ab hier (Anteil der Videobreite) wird das Meer aus der Zukunft fortgesetzt
+#define EDGE_BAND   0.08    // Übergang zwischen Video und Fortsetzung
+#define SEA_FADE    1.40    // wie schnell das Meer nach hinten dunkler wird
+#define SEA_SOFT    1.20    // wie weich die Wellen weit draußen werden (Stufen)
+#define SEA_BASE    0.85    // Grundton des offenen Meers (Anteil des mittleren Randtons)
+#define SEA_AMP     1.60    // Stärke der heranlaufenden Wellen
+#define SEA_RES_FALL 0.30   // wie schnell die Wellen aus dem Video nach hinten schwächer werden (Videobreiten)
+#define SEA_HP      12.0    // Bilder: was länger als etwa doppelt so lange stillsteht, zählt nicht als Welle
+#define SWELL_LEN   46.0    // Abstand der Wellenkämme draußen (Videopixel)
+#define SWELL_AMP   0.85    // Helligkeit der Kämme
+#define TILE_OVER   0.28    // Überlappung der Abschnitte entlang der Küste (Anteil der Videohöhe)
+#define SAND_M0     0.10    // Sandanteil im Mittelbild: darunter Brandungszone
+#define SAND_M1     0.24
+#define SAND_DT     8.0     // Blick zurück: Schrittweite in Bildern (0,27 s)
+#define SAND_STEPS  20      // ... Anzahl Schritte (zusammen ca. 5 s)
+#define SAND_T      5.0     // Sekunden, bis der Sand nach der Welle wieder ganz hell ist
+#define SAND_WET    0.18    // Helligkeit direkt nach der Welle (Anteil von trocken)
+#define TILE_SHIFT  263.0   // Zeitversatz zwischen zwei Abschnitten (Bilder)
+
+float WrapFrame(float f) { return f - VideoFrames * floor(f / VideoFrames); }
+
+// Ein Videobild zur (gebrochenen) Bildnummer f, zwischen Nachbarbildern gemischt
+float3 FrameRGB(float2 uv, float f, float lod)
+{
+    f = WrapFrame(f);
+    float f0 = floor(f), a = saturate(f - f0);
+    // Rundung kann genau VideoFrames ergeben – das wäre schon das Mittelbild hinter dem letzten Bild
+    if (f0 >= VideoFrames) f0 -= VideoFrames;
+    if (f0 < 0.0) f0 += VideoFrames;
+    float f1 = f0 + 1.0;
+    if (f1 >= VideoFrames) f1 -= VideoFrames;
+    float lc = max(lod - 1.0, 0.0);
+    float  y = lerp(VideoY.SampleLevel(Lin, float3(uv, f0), lod), VideoY.SampleLevel(Lin, float3(uv, f1), lod), a);
+    float2 c = lerp(VideoUV.SampleLevel(Lin, float3(uv, f0), lc), VideoUV.SampleLevel(Lin, float3(uv, f1), lc), a);
+    return Nv12ToRgb(y, c);
+}
+
+// Mittelbild (letzte Ebene des Stapels): das Feststehende im Video
+float3 MeanRGB(float2 uv, float lod)
+{
+    return Nv12ToRgb(VideoY.SampleLevel(Lin, float3(uv, VideoFrames), lod),
+                     VideoUV.SampleLevel(Lin, float3(uv, VideoFrames), max(lod - 1.0, 0.0)));
+}
+
+// Ein Abschnitt: x, y in Videopixeln (y innerhalb des Abschnitts), f Bildnummer.
+// Liefert scharfe Farbe c und weiche Farbe cb (für den örtlichen Kontrast).
+void TileRGB(float x, float y, float f, float lod, out float3 c, out float3 cb)
+{
+    float W = VideoSize.x, H = VideoSize.y;
+    float xe = EDGE * W;
+    c = 0.0; cb = 0.0;
+    float w = smoothstep(xe, xe + EDGE_BAND * W, x);
+    if (w < 1.0)
+    {
+        float2 uv = float2(x / W, y / H);
+        c  = FrameRGB(uv, f, lod);
+        cb = FrameRGB(uv, f, lod + 2.0);
+    }
+    if (w > 0.0)
+    {
+        // was hier ist, kommt nach dt Bildern am Rand xe an
+        float d  = x - xe;
+        float dt = d / max(-VideoVel.x, 0.05);
+        float2 uv = float2(xe / W, (y + VideoVel.y * dt) / H);
+        float soft = SEA_SOFT * saturate(d / (0.7 * W));
+        float3 e  = FrameRGB(uv, f + dt, lod + soft);
+        float3 eb = FrameRGB(uv, f + dt, lod + soft + 2.0);
+        // Nur das Bewegte mitnehmen: was am Rand länger stillsteht, würde sonst als Strich quer
+        // zur Küste nach draußen gezogen. Abgezogen wird der Mittelwert kurz davor und danach.
+        float3 m  = 0.5 * (FrameRGB(uv, f + dt - SEA_HP, lod + soft)       + FrameRGB(uv, f + dt + SEA_HP, lod + soft));
+        float3 mb = 0.5 * (FrameRGB(uv, f + dt - SEA_HP, lod + soft + 2.0) + FrameRGB(uv, f + dt + SEA_HP, lod + soft + 2.0));
+        float3 base = MeanRGB(float2(0.95, uv.y), 3.0) * SEA_BASE;   // ruhiger Grundton des Meers
+        float g = saturate(d / (0.12 * W));
+        float amp = lerp(1.0, SEA_AMP, g) * exp(-d / (SEA_RES_FALL * W));   // weit draußen noch kein Schaum
+        e  = lerp(m,  base, g) + (e  - m)  * amp;
+        eb = lerp(mb, base, g) + (eb - mb) * amp;
+        c  = lerp(c, e, w);
+        cb = lerp(cb, eb, w);
+    }
+}
+
+// Ganze Fläche: Abschnitte entlang der Küste aneinandergereiht, an den Nahtstellen gemischt
+static float gDf = 0.0;                    // Zeitversatz in Bildern (für den Blick zurück)
+void VideoAt(float2 v, float lod, out float3 c, out float3 cb)
+{
+    float H = VideoSize.y;
+    float P = 1.0 - TILE_OVER;
+    float yu = v.y / H;
+    float k  = floor(yu / P);
+    float l  = yu - k * P;                      // Lage im Abschnitt k (0..P)
+    float f  = VideoFrame + gDf + k * TILE_SHIFT;
+    float3 c1, cb1;
+    TileRGB(v.x, l * H, f, lod, c1, cb1);
+    float w1 = smoothstep(0.0, TILE_OVER, l);
+    if (w1 >= 1.0) { c = c1; cb = cb1; return; }
+
+    float3 c0, cb0;                             // derselbe Punkt im vorigen Abschnitt (dessen unteres Ende)
+    TileRGB(v.x, (l + P) * H, f - TILE_SHIFT, lod, c0, cb0);
+    float w0 = 1.0 - w1;
+    cb = w0 * cb0 + w1 * cb1;
+    // Abweichungen vom weichen Mittel so mischen, dass sie nicht flauer werden
+    c  = cb + (w0 * (c0 - cb0) + w1 * (c1 - cb1)) * rsqrt(w0 * w0 + w1 * w1);
+}
+
+// Mittelbild an derselben Stelle wie VideoAt (gleiche Abschnitte): zeigt, was dort meistens ist
+float3 MeanAt(float2 v, float lod)
+{
+    float H = VideoSize.y, W = VideoSize.x;
+    float P = 1.0 - TILE_OVER;
+    float yu = v.y / H;
+    float l  = yu - floor(yu / P) * P;
+    float x  = min(v.x, EDGE * W) / W;
+    float w1 = smoothstep(0.0, TILE_OVER, l);
+    float3 m = MeanRGB(float2(x, l), lod) * w1;
+    if (w1 < 1.0) m += MeanRGB(float2(x, l + P), lod) * (1.0 - w1);
+    return m;
+}
+
+// Dünung auf dem offenen Meer: Kämme parallel zur Küste, die mit dem Wellentempo heranlaufen,
+// unterwegs in Stücke brechen und mit der Nähe zur Küste kräftiger werden.
+// d = Abstand hinter dem Videorand, a = Lage entlang der Küste (beides Videopixel).
+float Swell(float d, float a)
+{
+    float W = VideoSize.x;
+    float run = d + max(-VideoVel.x, 0.05) * Time * 30.0;   // mit den Wellen mitlaufende Koordinate
+    float bend = (fbm3(float2(a / 260.0, run / 300.0)) - 0.5) * 0.9;    // sanft gebogen, kaum gekippt
+    float ph = run / SWELL_LEN + bend;
+    float fr = frac(ph);
+    // steile Vorderseite zur Küste hin, flacher Rücken
+    float crest = smoothstep(0.0, 0.07, fr) * (1.0 - smoothstep(0.07, 0.36, fr));
+    crest = crest * crest;
+    crest *= 0.45 + 0.55 * fbm3(float2(a / 32.0, run / 40.0));   // unruhig entlang des Kamms
+    // Kämme in Stücke teilen; die Stücke wandern mit
+    float seg = smoothstep(0.32, 0.60, fbm3(float2(a / 130.0 + floor(ph) * 7.13, run / 260.0)));
+    // hinten schwach, vorne kräftig; kurz vor dem Rand übernimmt das Video
+    float near = 1.0 - smoothstep(0.05 * W, 0.95 * W, d);
+    float join = smoothstep(0.02 * W, 0.16 * W, d);
+    return crest * seg * (0.25 + 0.75 * near * near) * join;
+}
+
+void Scene(float2 p, float2 cell, out float3 col, out float glyph)
+{
+    col = 0.0;
+    glyph = 0.0;
+    if (VideoSize.x < 1.0) return;
+
+    float2 C = CanvasSize;
+    // Küste steil durch die Mitte: je breiter die Fläche, desto flacher (Breitbild ~30°, Hochformat ~75°)
+    float ang = atan2(2.0, C.x / C.y);
+    float2 s = float2(cos(ang), -sin(ang));        // entlang der Küste (nach oben rechts)
+    float2 n = float2(-sin(ang), -cos(ang));       // zum Meer (nach oben links)
+    float shoreLen = min(C.x / cos(ang), C.y / sin(ang));
+    float zoom = VideoSize.y / shoreLen / max(VideoMag, 0.1);   // Videopixel je Bildschirmpixel
+
+    float2 q = p * C.y - 0.5 * C;
+    float2 v = float2(VideoShore * VideoSize.x + dot(q, n) * zoom, 0.5 * VideoSize.y - dot(q, s) * zoom);
+    float lod = log2(max(sqrt(CellSize.x * CellSize.y) * zoom, 1.0));
+
+    float3 c, cb;
+    VideoAt(v, lod, c, cb);
+
+    float xs = v.x / VideoSize.x;                  // 0 = landeinwärts, 1 = Videorand, darüber offenes Meer
+    if (xs > EDGE)
+    {
+        float3 sw = Swell((xs - EDGE) * VideoSize.x, v.y) * SWELL_AMP * float3(0.30, 0.85, 0.85);
+        c  += sw;
+        cb += sw * 0.6;          // Dünung soll Wasser bleiben, nicht über den Kontrast zu Schaum werden
+    }
+    // draußen nach hinten immer dunkler – die Wellen werden heller, je näher sie kommen
+    float far = exp(-max(xs - EDGE, 0.0) * SEA_FADE);
+    c  *= far;
+    cb *= far;
+
+    float L  = dot(c,  float3(0.30, 0.59, 0.11));
+    float Lb = dot(cb, float3(0.30, 0.59, 0.11));
+    float nL = saturate((L - LO) / (HI - LO) + LC * (L - Lb));
+    float warm = (c.r - c.b) / (L + 0.12);          // +0.12: dunkle Stellen nicht wegen eines Farbstichs zu Sand machen
+
+    float mask = smoothstep(0.12, 0.42, xs) * (1.0 - smoothstep(1.45, 2.10, xs));
+
+    float h1 = hash12(cell + Seed * 17.0);
+    float h2 = hash12(cell * 1.37 + 5.1);
+
+    float foam = smoothstep(F0, F1, nL) * (1.0 - smoothstep(0.25, 0.6, warm));
+    // Sand nur dort, wo im Mittel über das ganze Video auch Sand liegt. In der Brandungszone (im Mittel
+    // oft Schaum) ist ein brauner Fleck nur dünnes Wasser über dem Grund, das zählt als Wasser.
+    float3 mc = MeanAt(v, lod + 1.0);
+    float mL = dot(mc, float3(0.30, 0.59, 0.11));
+    float mWarm = (mc.r - mc.b) / (mL + 0.12);
+    float dry = smoothstep(SAND_M0, SAND_M1, mWarm);
+    // Wo im Mittel Strand liegt, bleibt auch nasser Sand Sand: nach dem Zurückziehen der Welle wird er nur dunkler
+    // und trocknet langsam wieder auf, statt in Schwarz zu kippen. Bläuliches (echtes Wasser) bleibt Wasser.
+    float sandCol = smoothstep(-0.10, 0.12, warm);
+    // Wie lange ist die Welle schon weg? Im Video zurückschauen, bis dort zuletzt Wasser oder Schaum war.
+    float dryT = 1.0;
+    float landw = dry * (1.0 - smoothstep(0.80, 0.95, xs));
+    if (landw > 0.3 && foam < 0.5)
+    {
+        float since = SAND_T;
+        bool hit = false;
+        [loop] for (int i = 1; i <= SAND_STEPS; i++)
+        {
+            if (hit) break;
+            gDf = -SAND_DT * i;
+            float3 cc, cbb;
+            VideoAt(v, lod + 1.0, cc, cbb);
+            float Lc = dot(cc, float3(0.30, 0.59, 0.11));
+            float wc = (cc.r - cc.b) / (Lc + 0.12);
+            float covered = max(smoothstep(0.62, 0.80, Lc), 1.0 - smoothstep(-0.10, -0.02, wc));
+            if (covered > 0.5) { since = i * SAND_DT / 30.0; hit = true; }
+        }
+        gDf = 0.0;
+        dryT = saturate(since / SAND_T);
+    }
+    float nLd = max(nL, saturate((mL - LO) / (HI - LO)));      // trockener Sand hat die Helligkeit des Mittelbilds
+    float wetF = lerp(SAND_WET, 1.0, dryT * dryT * (3.0 - 2.0 * dryT));
+    float sand = sandCol * (1.0 - foam) * dry * (1.0 - smoothstep(0.80, 0.95, xs));
+
+    if (foam > 0.08)
+    {
+        // Schaum: weiß, an den Rändern türkis; Zeichen von dünn bis dicht
+        glyph = pick(RAMP1, foam + (h1 - 0.5) * 0.30);
+        float t = smoothstep(0.25, 0.8, foam);
+        col = lerp(float3(0.30, 0.78, 0.76), float3(0.90, 1.00, 0.98), t) * (0.45 + 0.75 * foam) * mask;
+    }
+    else if (sand > 0.35)
+    {
+        // Sand: dichtes Feld aus Pünktchen, viele warme Funkel
+        float l = (0.30 + 0.95 * nLd) * SAND_GAIN * mask * wetF * smoothstep(0.35, 0.75, sand);
+        if (h2 > 0.90)
+        {
+            float tw = 0.70 + 0.30 * sin(Time * (0.8 + 2.0 * h1) + h2 * 50.0);
+            float3 sc = h1 < 0.45 ? float3(1.00, 0.62, 0.26) : (h1 < 0.8 ? float3(1.00, 0.84, 0.45) : float3(1.00, 0.95, 0.82));
+            glyph = pick(RAMP3, frac(h1 * 7.3));
+            col = sc * min(l * 1.5, 1.0) * tw;
+        }
+        else
+        {
+            glyph = pick(RAMP2, h1);
+            col = float3(0.62, 0.50, 0.38) * l * 0.85;
+        }
+    }
+    else
+    {
+        // Wasser: türkise Striche, wo es heller ist; sonst schwarz
+        float l = pow(saturate(nL * 1.25 - 0.04), WATER_GAMMA) * WATER_GAIN * mask;
+        l *= 0.75 + 0.5 * h2;
+        if (l > 0.10)
+        {
+            float t = smoothstep(0.1, 0.6, l);
+            glyph = pick(RAMP0, l * 1.6 + (h1 - 0.5) * 0.3);
+            col = lerp(float3(0.14, 0.34, 0.62), float3(0.26, 0.80, 0.78), t) * (0.30 + 0.85 * l);
+        }
+    }
+}
+#endif
+
+// ---------------------------------------------------------------- 3: Koi-Teich (Grundgerüst, ohne Video)
+// RAMP0 Wasser, RAMP1 feste Dinge (Fische, Blätter, Blüten), RAMP2 Funkeln
+// Alles wird in "Teich-Einheiten" gerechnet: die Höhe des Bildes sind POND_H Einheiten.
+
+#if SCENE == 3
+// RAMP0 Wasser (Striche -> Punkte), RAMP1 Fische/Blüten (Punkte), RAMP2 Blätter (Quadrate), RAMP3 Funkeln
+#define POND_H   7.0
+#define N_KOI    10
+#define KOI_SEG  10
+#define KOI_DT   0.24
+#define PAD_CELL 1.35
+
+// feste Runde: verbeulte Ellipse, jeder Fisch mit eigener Bahn, eigenem Tempo und eigener Richtung
+float2 KoiPos(int i, float tt, float ww)
+{
+    float fi = (float)i;
+    float2 c = float2(ww * (0.12 + 0.76 * hash12(float2(fi, 1.3))), POND_H * (0.25 + 0.5 * hash12(float2(fi, 2.7))));
+    float2 r = float2(1.4 + 2.2 * hash12(float2(fi, 3.9)), 1.0 + 1.6 * hash12(float2(fi, 5.1)));
+    float dir = hash12(float2(fi, 7.7)) < 0.5 ? -1.0 : 1.0;
+    tt += 0.5 * sin(tt * 0.32 + fi * 1.7);   // mal schneller, mal gleitend statt Fließband-Tempo
+    float spd = (0.9 + 0.55 * hash12(float2(fi, 6.2))) * (i >= 8 ? 0.8 : 1.0);   // zügiger als vorher
+    float a = dir * tt * spd / length(r) + 6.28 * hash12(float2(fi, 8.8));
+    float wob = 1.0 + 0.06 * sin(2.0 * a + fi);   // Bahn bleibt überall gleich herum gekrümmt
+    return c + float2(cos(a) * r.x, sin(a) * r.y) * wob;
+}
+
+// Größe: 8 große, die letzten zwei klein
+float KoiScale(int i) { return i >= 8 ? 0.5 : 0.9 + 0.25 * hash12(float2(i, 4.4)); }
+
+// Zeit pro Segment so, dass der Körper immer gleich lang bleibt, egal wie schnell der Fisch gerade ist
+float KoiSegDt(int i, float ww)
+{
+    float v = length(KoiPos(i, Time, ww) - KoiPos(i, Time - 0.1, ww)) / 0.1;
+    return KoiScale(i) * 1.8 / KOI_SEG / max(v, 0.2);
+}
+
+float2 KoiPt(int i, int k, float ww, float sdt)
+{
+    float a = Time - k * sdt;
+    float2 pa = KoiPos(i, a, ww);
+    float2 pb = KoiPos(i, a - sdt, ww);
+    float2 dir = normalize(pa - pb + 1e-4);
+    // Schwimmschlag: Schwanz schlägt gleichmäßig nach links UND rechts, der Kopf pendelt leicht gegen
+    // (Rückstoß). Die Welle läuft nur wenig verzögert nach hinten, damit der Körper ein C bleibt und kein S wird.
+    float sk = k / (float)KOI_SEG;
+    // Messwerte echter Fische (Karpfen-Typ): Ausschlag A(s) = 0.02 - 0.0825 s + 0.1625 s² Körperlängen,
+    // Wellenlänge etwa eine Körperlänge, Schwanzschlag gut 1 pro Sekunde. Vorne fast still, hinten bis 0,1 L je Seite.
+    float L = 1.8 * KoiScale(i);
+    float A = 0.02 - 0.0825 * sk + 0.1625 * sk * sk;
+    float fq = 6.28 * (0.42 + 0.18 * hash12(float2(i, 9.4))) * (i >= 8 ? 1.25 : 1.0);   // ruhiger Schlag, etwa alle 2 s
+    float sway = L * A * sin(6.2832 * sk - Time * fq + i * 2.1);
+    return pa + float2(-dir.y, dir.x) * sway;
+}
+
+
+float KoiRadius(float s)
+{
+    // runder Kopf, breiteste Stelle bei 30 %, schlanker Schwanzstiel
+    float head = sqrt(saturate(s / 0.18));
+    float taper = 1.0 - smoothstep(0.35, 1.0, s) * 0.62;   // hinten nicht so spitz
+    return 0.18 * head * taper + 0.012;
+}
+
+float3 KoiColor(int i, float s, float lateral)
+{
+    float fi = (float)i;
+    int kind = i % 6;
+    float3 orange = float3(1.00, 0.45, 0.10), white = float3(1.0, 0.95, 0.88), gold = float3(1.00, 0.78, 0.22);
+    float3 red = float3(0.92, 0.22, 0.10), black = float3(0.12, 0.10, 0.10);
+    float n = fbm3(float2(s * 6.0 + fi * 9.0, lateral * 8.0 + fi * 3.0));
+    float3 c;
+    if (kind == 0)      c = orange;
+    else if (kind == 1) c = lerp(white, orange, smoothstep(0.45, 0.58, n));
+    else if (kind == 2) c = lerp(white, red, smoothstep(0.50, 0.60, n));
+    else if (kind == 3) c = gold;
+    else if (kind == 4) c = lerp(orange, black, smoothstep(0.60, 0.68, n));
+    else                c = lerp(white, orange, smoothstep(0.62, 0.70, n));
+    return lerp(c, c * 0.7 + 0.15, smoothstep(0.82, 1.0, s));   // Flossen blasser
+}
+
+void Scene(float2 p, float2 cell, out float3 col, out float glyph)
+{
+    float ww = POND_H * CanvasSize.x / CanvasSize.y;
+    float2 w = p * POND_H;
+    float2 flow = float2(Time * 0.055, Time * 0.033);   // Wasser bewegt sich schneller
+
+    // --- Wasser: helles Türkis-Grün, fließende Lichtflecken
+    float depth = fbm3(w * 0.25 + 7.0);
+    float flowN = fbm3(w * 0.8 + flow + fbm3(w * 1.2 - flow) * 1.5);
+    float3 water = lerp(float3(0.06, 0.34, 0.30), float3(0.16, 0.62, 0.48), depth) * (0.65 + 0.6 * flowN);
+    float net = 1.0 - abs(2.0 * fbm3(w * 1.4 + float2(Time * 0.13, -Time * 0.09)) - 1.0);
+    net = pow(saturate(net), 6.0) * (0.4 + 0.6 * fbm3(w * 0.5 + 3.0));
+    water += net * float3(0.35, 0.85, 0.65) * 0.65;
+    // ein, zwei helle Spiegelungen und dunkle Tiefen
+    float refl = smoothstep(0.72, 0.86, fbm3(w * 0.18 + float2(Time * 0.01, 4.0)));
+    float hole = smoothstep(0.70, 0.84, fbm3(w * 0.16 + 21.0));
+    water = lerp(water, water * 0.6, hole * 0.5);
+    water = lerp(water, float3(0.75, 1.0, 0.92), refl * (0.5 + 0.5 * flowN) * 0.8);
+    float3 c = water;
+    int kindOf = 0;   // 0 Wasser, 1 Fisch/Blüte, 2 Blatt
+
+    // --- Kois: Fisch 0 schwimmt am tiefsten, die folgenden jeweils darüber
+    [loop] for (int i = 0; i < N_KOI; i++)
+    {
+        float dep = (float)(N_KOI - 1 - i) / (N_KOI - 1);
+        float sc = KoiScale(i), sdt = KoiSegDt(i, ww);
+        float2 prev = KoiPt(i, 0, ww, sdt);
+        float best = 9.0, bestS = 0.0;
+        [loop] for (int k = 1; k <= KOI_SEG; k++)
+        {
+            float2 cur = KoiPt(i, k, ww, sdt);
+            float2 pa = w - prev, ba = cur - prev;
+            float hh = saturate(dot(pa, ba) / max(dot(ba, ba), 1e-5));
+            float s0 = (k - 1) / (float)KOI_SEG, s1 = k / (float)KOI_SEG;
+            float dd = length(pa - ba * hh) - lerp(KoiRadius(s0), KoiRadius(s1), hh) * sc;
+            if (dd < best) { best = dd; bestS = lerp(s0, s1, hh); }
+            prev = cur;
+        }
+        // Flossen im Körper-Koordinatensystem: Brustflossen hinter dem Kopf, gegabelte Schwanzflosse
+        float2 hA = KoiPt(i, 1, ww, sdt), hB = KoiPt(i, 3, ww, sdt);
+        float2 fd = normalize(hA - hB + 1e-4), fn = float2(-fd.y, fd.x);
+        float fin = 9.0;
+        [unroll] for (int sd = -1; sd <= 1; sd += 2)
+        {
+            float flap = 0.75 + 0.25 * sin(Time * 3.0 + i + sd);
+            float2 q = w - (hA + (fn * sd * 0.20 - fd * 0.06) * sc);
+            float2 lq = float2(dot(q, -fd * 0.8 + fn * sd * 0.6 * flap), dot(q, fn * 0.8 + fd * 0.6 * sd));
+            fin = min(fin, length(lq / (float2(0.22, 0.09) * sc)) - 1.0);
+        }
+        float2 tA = KoiPt(i, KOI_SEG, ww, sdt), tB = KoiPt(i, KOI_SEG - 1, ww, sdt);   // Flosse folgt der Neigung am Schwanzende
+        float2 td = normalize(tA - tB + 1e-4), tn = float2(-td.y, td.x);
+        float2 tq = float2(dot(w - tA, td), dot(w - tA, tn)) / sc;
+        float spread = 0.05 + tq.x * 0.75;
+        float tailF = max(max(abs(tq.y) - spread, -tq.x - 0.03), tq.x - 0.36 + 0.5 * (spread - abs(tq.y)) * 0.6);
+        fin = min(fin, tailF / 0.08);
+        float finCov = smoothstep(0.1, -0.1, fin) * (best > 0.0 ? 1.0 : 0.0);
+        c *= 1.0 - (0.14 - 0.08 * dep) * smoothstep(0.4 * sc, 0.0, best - 0.15 * sc);   // Schatten
+        if (finCov > 0.0)
+        {
+            float3 fc = lerp(KoiColor(i, 0.5, 0.0), float3(1.0, 0.95, 0.85), 0.45);
+            fc = lerp(fc, water * 1.1, dep * 0.55);
+            c = lerp(c, fc, finCov * 0.65);                    // halb durchsichtig
+            kindOf = 1;
+        }
+        float cov = smoothstep(0.02, -0.02, best);
+        if (cov > 0.0)
+        {
+            float3 kc = KoiColor(i, bestS, best) * (0.60 + 0.55 * smoothstep(0.0, -0.12 * sc, best));
+            kc = lerp(kc, kc * 1.25 + 0.06, smoothstep(0.06 * sc, -0.15 * sc, best) * 0.5);   // Glanz auf dem Rücken
+            kc = lerp(kc, water * 1.1, dep * 0.55);            // tiefe Fische verschwimmen im Wasser
+            c = lerp(c, kc, cov);
+            kindOf = 1;
+        }
+    }
+
+    // --- Seerosenblätter (dicht, in Inseln) und Blüten pink/weiß
+    float2 g = floor(w / PAD_CELL);
+    [loop] for (int dy = -1; dy <= 1; dy++)
+    [loop] for (int dx = -1; dx <= 1; dx++)
+    {
+        float2 id = g + float2(dx, dy);
+        float h1 = hash12(id + 3.1), h2 = hash12(id + 17.3), h3 = hash12(id + 29.9), h4 = hash12(id + 41.7), h5 = hash12(id + 53.3);
+        float cluster = fbm3(id * 0.35 + 11.0);
+        float2 cpos = (id + 0.5) * PAD_CELL;
+        cluster += 0.45 * smoothstep(ww - 4.0, ww - 1.5, cpos.x) * smoothstep(POND_H - 3.0, POND_H - 1.0, cpos.y);   // Ecke unten rechts bewachsen
+        if (h4 > cluster * 2.9 - 1.35) continue;
+        float2 ctr = (id + 0.2 + 0.6 * float2(h1, h2)) * PAD_CELL + float2(sin(Time * 0.10 + h1 * 6.28), cos(Time * 0.08 + h2 * 6.28)) * 0.10;
+        float r = 0.42 + 0.36 * h3;
+        float2 d = w - ctr;
+        float dist = length(d);
+        float sh = length(w - (ctr + float2(0.10, -0.12)));
+        if (dist > r) c = lerp(c, c * float3(0.70, 0.82, 0.80), smoothstep(r * 1.08, r * 0.88, sh));
+        float ang = atan2(d.y, d.x);
+        float a0 = h5 * 6.28 + Time * 0.015;
+        float da = abs(frac((ang - a0) / 6.2832 + 0.5) - 0.5) * 6.2832;
+        bool notch = da < 0.22 * saturate(dist / r) && dist > 0.04;
+        if (dist < r && !notch)
+        {
+            float edge = dist / r;
+            float vein = 0.80 + 0.20 * smoothstep(0.7, 1.0, abs(cos((ang - a0) * 6.0)));
+            float lit = 0.85 + 0.35 * dot(normalize(d + 1e-4), float2(-0.45, 0.85)) * edge;
+            float3 leaf = lerp(float3(0.20, 0.52, 0.26), float3(0.46, 0.80, 0.42), 0.3 + 0.7 * h2) * vein * lit;
+            float spec = smoothstep(0.62, 0.85, fbm3(w * 2.2 + h1 * 20.0)) * smoothstep(0.2, 0.9, dot(normalize(d + 1e-4), float2(-0.5, 0.85)) * 0.5 + 0.5);
+            leaf = lerp(leaf, float3(0.82, 0.96, 0.80), spec * 0.7);   // fast weiße Glanzstellen
+            leaf = lerp(leaf, float3(0.14, 0.40, 0.24), smoothstep(0.88, 1.0, edge) * 0.4);
+            c = leaf; kindOf = 2;
+            if (h5 > 0.86)
+            {
+                float fr = r * 0.48;
+                float2 fc = d - float2(0.15, 0.1) * r;
+                float fd = length(fc);
+                if (fd < fr)
+                {
+                    float fa = atan2(fc.y, fc.x);
+                    float pet = 0.5 + 0.5 * cos(fa * 8.0 + h1 * 6.0);
+                    float3 tip  = h1 > 0.5 ? float3(1.0, 0.45, 0.70) : float3(1.0, 0.96, 0.96);
+                    float3 base = h1 > 0.5 ? float3(0.70, 0.10, 0.30) : float3(0.95, 0.80, 0.85);
+                    float3 flower = lerp(base, tip, saturate(pet * 0.6 + fd / fr * 0.6));
+                    c = lerp(flower, float3(1.0, 0.85, 0.30), smoothstep(0.12 * r, 0.05 * r, fd));
+                    kindOf = 1;
+                }
+            }
+        }
+    }
+
+    // --- Zeichen: gleichmäßiges Raster, Farbe aus dem Bild
+    float L = dot(c, float3(0.30, 0.59, 0.11));
+    float h = hash12(cell + Seed * 13.0);
+    // Buchstaben bedecken weniger Fläche als Punkte, daher kräftiger (Wasser am meisten, die Zeichen sind dort am dünnsten)
+    col = c * (kindOf == 0 ? 2.2 : kindOf == 2 ? 1.8 : 1.5);
+    if (kindOf == 1)      glyph = pick(RAMP1, L * 1.6 + 0.2);
+    else if (kindOf == 2) glyph = pick(RAMP2, L * 2.2 + (h - 0.5) * 0.2);
+    else                  glyph = pick(RAMP0, L * 2.4 - 0.05);
+    if (kindOf == 0 && h > 0.996)
+    {
+        float tw = 0.5 + 0.5 * sin(Time * (1.0 + 2.0 * h) + h * 90.0);
+        glyph = pick(RAMP3, 0.5);
+        col = lerp(col, float3(0.85, 1.0, 0.95), tw * 0.8);
+    }
+}
+#endif
+// ---------------------------------------------------------------- Ausgabe
+
+#define CAM_PX Pad.xy   // Kamera-Verschiebung kommt von der App
+
+#ifdef HAS_SCENE
+float4 PSScene(float4 pos : SV_Position) : SV_Target
+{
+    float2 cell = FirstCell + floor(pos.xy);
+    float2 p = (cell + 0.5) * CellSize / CanvasSize.y;
+    float3 col;
+    float glyph;
+    Scene(p, cell, col, glyph);
+    return float4(max(col, 0.0), glyph);
+}
+#endif
+
+float3 GlyphPx(float2 px)
+{
+    float2 cell = floor(px / CellSize);
+    int2 inCell = int2(px - cell * CellSize);
+    float4 g = Grid.Load(int3(int2(cell - FirstCell), 0));
+    int gi = (int)(g.a + 0.5);
+    return g.rgb * Atlas.Load(int3(gi * (int)CellSize.x + inCell.x, inCell.y, 0));
+}
+
+#if SCENE == 3
+// Holzsteg: fest auf dem Bildschirm (schwenkt nicht mit), eigenes ungeschwenktes Zeichenraster.
+// RAMP4 = "-=|#O": Planke dünn, Planke, Stoß, Rand, Pfosten
+float StegA(float k, float2 cp, float2 cell)
+{
+    int2 inCell = int2(cp - cell * CellSize);
+    return Atlas.Load(int3((int)(RAMP4.x + k) * (int)CellSize.x + inCell.x, inCell.y, 0));
+}
+
+float3 DockLayer(float2 cp, float3 under)
+{
+    float2 c0 = floor(Dock.xy / CellSize), c1 = floor(Dock.zw / CellSize);
+    float2 cell = floor(cp / CellSize);
+    bool inside = all(cell >= c0) && all(cell <= c1);
+    if (!inside)
+    {
+        float2 sc = cell - float2(1.0, 1.0);    // Schatten nach rechts unten aufs Wasser
+        return (all(sc >= c0) && all(sc <= c1)) ? under * 0.4 : under;
+    }
+    float2 r = cell - c0, n = c1 - c0;
+    bool corner = (r.x < 1.5 || r.x > n.x - 1.5) && (r.y < 1.0 || r.y > n.y - 1.0);
+    bool edge = r.x < 1.5 || r.y < 1.0 || r.x > n.x - 1.5 || r.y > n.y - 1.0;
+    float3 base = float3(0.045, 0.028, 0.014);             // dunkler Grund, damit Symbole gut lesbar sind
+    if (corner) return base + float3(0.55, 0.36, 0.20) * StegA(4.0, cp, cell);
+    if (edge)   return base + float3(0.62, 0.40, 0.20) * (0.85 + 0.15 * hash12(r)) * StegA(3.0, cp, cell);
+    float row = r.y - 1.0;
+    if (fmod(row, 3.0) > 1.5) return base + under * 0.18;  // Fuge: Wasser schimmert durch
+    float board = floor(row / 3.0);
+    float hb = hash12(float2(board, 7.1));
+    float seam = floor(2.0 + (n.x - 4.0) * (0.15 + 0.7 * hb));
+    if (abs(r.x - seam) < 0.5) return base + float3(0.30, 0.19, 0.10) * StegA(2.0, cp, cell);
+    float grain = hash12(float2(floor((r.x + hb * 40.0) / 5.0), board));
+    float3 wood = float3(0.42, 0.26, 0.13) * (0.6 + 0.3 * grain + 0.1 * hb);
+    return base + wood * StegA(grain > 0.6 ? 1.0 : 0.0, cp, cell);
+}
+#endif
+
+float4 PSGlyph(float4 pos : SV_Position) : SV_Target
+{
+    // Kamera: das ganze Zeichenraster wird pixelgenau (mit Zwischenwerten) verschoben, Zeichen bleiben Zeichen
+    float2 pf = floor(pos.xy) + WinOffset + round(CAM_PX);   // ganze Pixel: Zeichen bleiben gestochen scharf
+    float3 gl = GlyphPx(pf);
+    float2 cellF = pf / CellSize;
+
+    float2 uv = (cellF - FirstCell) / GridSize;
+    float3 glow = Grid.SampleLevel(Lin, uv, 1.5).rgb * 0.55 + Grid.SampleLevel(Lin, uv, 3.5).rgb * 0.45;
+
+#if SCENE == 3
+    if (Dock.z > Dock.x) { float3 d = DockLayer(floor(pos.xy) + WinOffset, gl + glow * Glow * 0.11); return float4(saturate(d * Brightness), 1.0); }
+#endif
+    float3 c = gl + glow * Glow * 0.11;
+    // heller Schaum strahlt: nur oberhalb einer Schwelle, damit dunkle Flächen gestochen scharf bleiben
+    float white = min(glow.r, min(glow.g, glow.b));          // nur Weißes (Schaum), nicht Sand oder Wasser
+    c += max(white - BLOOM_FROM, 0.0) * float3(0.90, 1.00, 1.00) * Bloom * Glow;
+    return float4(saturate(c * Brightness), 1.0);
+}

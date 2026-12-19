@@ -1,0 +1,187 @@
+using System.Globalization;
+using System.Numerics;
+
+namespace AsciiWallpaper;
+
+internal static class Program
+{
+    const string MutexName = "AsciiWallpaper.SingleInstance.v1";
+    const string ShowEventName = "AsciiWallpaper.ShowSettings.v1";
+
+    [STAThread]
+    static int Main(string[] args)
+    {
+        if (args.Length > 0 && args[0] == "--snapshot") return Snapshot(args);
+        if (args.Length > 1 && args[0] == "--bench-video") return BenchVideo(args[1]);
+        if (args.Length > 1 && args[0] == "--analyze-video") return AnalyzeVideo(args[1], args.Contains("--diff-only"));
+        if (args.Length > 1 && args[0] == "--write-icon") { AppIcon.WriteIco(args[1]); return 0; }
+        if (args.Length > 1 && args[0] == "--settings-shot") return SettingsShot(args[1]);
+
+        using var mutex = new Mutex(true, MutexName, out bool first);
+        if (!first)
+        {
+            // läuft schon: dort das Einstellungsfenster öffnen
+            if (EventWaitHandle.TryOpenExisting(ShowEventName, out var ev)) { ev.Set(); ev.Dispose(); }
+            return 0;
+        }
+
+        using var showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
+        ApplicationConfiguration.Initialize();
+        Application.SetColorMode(SystemColorMode.Dark);
+        Application.ThreadException += (_, e) => Log.Error("UI", e.Exception);
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => Log.Error("Unbehandelt", (Exception)e.ExceptionObject);
+
+        bool openSettings = !args.Contains("--hidden") && !File.Exists(Path.Combine(AppSettings.Dir, "settings.json"));
+        Application.Run(new TrayApp(showEvent, openSettings));
+        return 0;
+    }
+
+    /// <summary>Zeichnet das Einstellungsfenster in eine PNG-Datei (zum Prüfen des Aussehens, ändert nichts).</summary>
+    static int SettingsShot(string path)
+    {
+        ApplicationConfiguration.Initialize();
+        Application.SetColorMode(SystemColorMode.Dark);
+        using var icon = new Icon(SystemIcons.Application, 32, 32);
+        using var form = new SettingsForm(new AppSettings(), icon, () => { }, () => { });
+        form.StartPosition = FormStartPosition.Manual;
+        form.Location = new Point(-4000, -4000);
+        form.ShowInTaskbar = false;
+        form.Show();
+        Application.DoEvents();
+        using var bmp = new Bitmap(form.Width, form.Height);
+        form.DrawToBitmap(bmp, new Rectangle(0, 0, form.Width, form.Height));
+        bmp.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+        form.Close();
+        return 0;
+    }
+
+    /// <summary>Lädt den Video-Clip und schreibt Dauer, CPU-Zeit und Speicher in eine Datei.</summary>
+    static int BenchVideo(string outFile)
+    {
+        var proc = System.Diagnostics.Process.GetCurrentProcess();
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var clip = VideoClip.Load(VideoAsset.Path);
+        proc.Refresh();
+        long bytes = clip.Frames.Length * (long)clip.FrameBytes;
+        File.WriteAllText(outFile, $"Laden: {sw.Elapsed.TotalSeconds:F2} s, CPU {proc.TotalProcessorTime.TotalSeconds:F2} s, " +
+            $"{clip.Frames.Length} Bilder {clip.Width}x{clip.Height}, Schleife {clip.Length:F2} s, Daten {bytes / 1e6:F1} MB, Arbeitsspeicher {proc.WorkingSet64 / 1e6:F0} MB");
+        return 0;
+    }
+    /// <summary>Prüft den Clip: Sprünge zwischen Bildern und (ohne --diff-only) wie weit sich das Wasser je Streifen verschiebt.</summary>
+    static int AnalyzeVideo(string outFile, bool diffOnly)
+    {
+        var clip = VideoClip.Load(VideoAsset.Path);
+        int W = clip.Width, H = clip.Height, N = clip.Frames.Length;
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine($"{W}x{H}, {N} Bilder");
+        {
+            var diffs = new List<(int i, double d)>();
+            for (int i = 0; i < N; i++)
+            {
+                byte[] A = clip.Frames[i], B = clip.Frames[(i + 1) % N];
+                long t = 0; for (int k = 0; k < W * H; k++) t += Math.Abs(A[k] - B[k]);
+                diffs.Add((i, (double)t / (W * H)));
+            }
+            sb.AppendLine("Unterschied Bild i -> i+1, Mittel " + diffs.Average(x => x.d).ToString("F2") + ", größte: " +
+                string.Join("  ", diffs.OrderByDescending(x => x.d).Take(8).Select(x => $"{x.i}:{x.d:F2}")));
+            sb.AppendLine("am Ende/Anfang: " + string.Join("  ", diffs.Where(x => x.i >= N - 4 || x.i < 4).Select(x => $"{x.i}:{x.d:F2}")));
+        }
+        if (diffOnly) { File.WriteAllText(outFile, sb.ToString()); return 0; }
+        var mean = new double[W * H];
+        foreach (var fr in clip.Frames) for (int i = 0; i < W * H; i++) mean[i] += fr[i];
+        for (int i = 0; i < W * H; i++) mean[i] /= N;
+        (double, double)[] bands = { (0.55, 0.70), (0.70, 0.82), (0.82, 0.90), (0.90, 0.99) };
+        foreach (int k in new[] { 2, 6 })
+        foreach (var (b0, b1) in bands)
+        {
+            int x0 = (int)(b0 * W), x1 = (int)(b1 * W);
+            var list = new List<(int dx, int dy)>();
+            for (int f = 0; f + k < N; f += 15)
+            {
+                byte[] A = clip.Frames[f], B = clip.Frames[f + k];
+                double best = double.MinValue; int bx = 0, by = 0;
+                for (int dy = -12; dy <= 12; dy++)
+                for (int dx = -16; dx <= 8; dx++)
+                {
+                    double sab = 0, saa = 0, sbb = 0;
+                    for (int y = 14; y < H - 14; y += 2)
+                    for (int x = x0; x < x1; x++)
+                    {
+                        int xx = x + dx, yy = y + dy;
+                        if (xx < 0 || xx >= W) continue;
+                        double a = A[y * W + x] - mean[y * W + x], b = B[yy * W + xx] - mean[yy * W + xx];
+                        sab += a * b; saa += a * a; sbb += b * b;
+                    }
+                    double m = sab / Math.Sqrt(saa * sbb + 1e-9);
+                    if (m > best) { best = m; bx = dx; by = dy; }
+                }
+                list.Add((bx, by));
+            }
+            var dxs = list.Select(l => l.dx).OrderBy(v => v).ToArray();
+            var dys = list.Select(l => l.dy).OrderBy(v => v).ToArray();
+            sb.AppendLine($"k={k} Streifen {b0:F2}-{b1:F2}: dx Median {dxs[dxs.Length / 2]} (Q1 {dxs[dxs.Length / 4]}, Q3 {dxs[3 * dxs.Length / 4]}), dy Median {dys[dys.Length / 2]}  | " +
+                string.Join(" ", list.Select(l => $"{l.dx},{l.dy}")));
+        }
+        File.WriteAllText(outFile, sb.ToString());
+        return 0;
+    }
+
+    /// <summary>
+    /// Rendert Einzelbilder als PNG, ohne den Desktop anzufassen:
+    /// --snapshot out.png [--scene 0] [--time 10] [--size 5120x1440] [--cell 12] [--glow 1] [--frames 1] [--step 0.5]
+    /// </summary>
+    static int Snapshot(string[] args)
+    {
+        string Arg(string name, string def)
+        {
+            int i = Array.IndexOf(args, name);
+            return i >= 0 && i + 1 < args.Length ? args[i + 1] : def;
+        }
+
+        var inv = CultureInfo.InvariantCulture;
+        string outPath = args.Length > 1 ? args[1] : "snapshot.png";
+        int scene = int.Parse(Arg("--scene", "0"), inv);
+        float time = float.Parse(Arg("--time", "10"), inv);
+        string[] size = Arg("--size", "5120x1440").Split('x');
+        int w = int.Parse(size[0], inv), h = int.Parse(size[1], inv);
+        int ch = int.Parse(Arg("--cell", "14"), inv);
+        int cw = int.Parse(Arg("--cellw", AppSettings.CellWidthFor(ch).ToString(inv)), inv);
+        string? shader = Arg("--shader", "");
+        if (shader.Length > 0) Gpu.SourceOverride = File.ReadAllText(shader);
+        float glow = float.Parse(Arg("--glow", "1"), inv);
+        int frames = int.Parse(Arg("--frames", "1"), inv);
+        float step = float.Parse(Arg("--step", "0.5"), inv);
+
+        try
+        {
+            using var gpu = new Gpu();
+            var spec = new TargetSpec(IntPtr.Zero, "snapshot", new Rectangle(0, 0, w, h), Vector2.Zero, new Vector2(w, h), 0f);
+            using var target = gpu.CreateOffscreenTarget(spec);
+            var info = Scenes.Get(scene);
+            gpu.VideoShore = float.Parse(Arg("--shore", gpu.VideoShore.ToString(inv)), inv);
+            gpu.VideoMag = float.Parse(Arg("--mag", gpu.VideoMag.ToString(inv)), inv);
+            gpu.Bloom = float.Parse(Arg("--bloom", gpu.Bloom.ToString(inv)), inv);
+            string[] vel = Arg("--vel", $"{gpu.VideoVel.X.ToString(inv)},{gpu.VideoVel.Y.ToString(inv)}").Split(',');
+            gpu.VideoVel = new Vector2(float.Parse(vel[0], inv), float.Parse(vel[1], inv));
+            VideoClip? clip = info.Video ? VideoClip.Load(Arg("--video", "") is { Length: > 0 } vp ? vp : VideoAsset.Path) : null;
+            for (int f = 0; f < frames; f++)
+            {
+                float t = time + f * step;
+                if (clip != null) { if (!gpu.HasClip) gpu.UploadClip(clip); gpu.VideoTime = t; }
+                gpu.PanClock = t * 0.5;
+                gpu.DockFrac = new Vector4(0.28f, 0.5f, 0.22f, 0.55f);
+                gpu.Render(target, info, cw, ch, t, 1f, glow);
+                using var bmp = gpu.ReadBack(target);
+                string path = frames == 1 ? outPath
+                    : Path.Combine(Path.GetDirectoryName(Path.GetFullPath(outPath))!, $"{Path.GetFileNameWithoutExtension(outPath)}_{f:000}.png");
+                bmp.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+            }
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            File.WriteAllText(outPath + ".error.txt", ex.ToString());
+            return 1;
+        }
+    }
+}

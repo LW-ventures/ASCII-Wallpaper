@@ -1,0 +1,237 @@
+using System.Diagnostics;
+
+namespace AsciiWallpaper;
+
+/// <summary>Eigener Thread, der alle Hintergrund-Fenster im eingestellten Takt zeichnet.</summary>
+internal sealed class Renderer : IDisposable
+{
+    readonly object _gate = new();
+    readonly Thread _thread;
+    readonly SynchronizationContext _ui;
+    volatile bool _running = true;
+
+    // vom UI-Thread gesetzt
+    List<TargetSpec>? _pendingSpecs;
+    Action? _pendingReleased;
+    HashSet<string> _pausedDevices = new();
+    volatile int _scene, _cellW = 9, _cellH = 14, _fps = 30;
+    volatile float _speed = 1f, _brightness = 1f, _glow = 1f;
+    volatile float _pan = 0.5f;
+    System.Numerics.Vector4 _dock;
+    volatile bool _globalPause;
+
+    // nur im Render-Thread
+    Gpu? _gpu;
+    List<TargetSpec> _specs = new();
+    readonly List<Target> _targets = new();
+    double _time = 20.0;
+    Task<VideoClip>? _clipLoad;
+    long _clipRetryAt;
+    double _videoTime, _clipLength = 1;
+
+    public Renderer(SynchronizationContext ui)
+    {
+        _ui = ui;
+        _thread = new Thread(Loop) { IsBackground = true, Name = "Render", Priority = ThreadPriority.BelowNormal };
+        _thread.Start();
+    }
+
+    public void Apply(AppSettings s)
+    {
+        _scene = s.Scene;
+        _cellW = s.CellWidth;
+        _cellH = s.CellHeight;
+        _fps = s.Fps;
+        _speed = s.SpeedPercent / 100f;
+        _pan = s.PanPercent / 100f;
+        _dock = s.Dock ? new System.Numerics.Vector4(s.DockX, s.DockY, s.DockW, s.DockH) / 100f : default;
+        _brightness = s.BrightnessPercent / 100f;
+        _glow = s.GlowPercent / 100f;
+    }
+
+    public bool GlobalPause { get => _globalPause; set => _globalPause = value; }
+
+    public void SetPausedDevices(HashSet<string> devices)
+    {
+        lock (_gate) _pausedDevices = devices;
+    }
+
+    /// <summary>Neue Fenster übernehmen; <paramref name="released"/> läuft im UI-Thread, sobald die alten frei sind.</summary>
+    public void SetTargets(List<TargetSpec> specs, Action released)
+    {
+        lock (_gate)
+        {
+            _pendingReleased?.Invoke();
+            _pendingSpecs = specs;
+            _pendingReleased = released;
+        }
+    }
+
+    void Loop()
+    {
+        Native.timeBeginPeriod(1);
+        var clock = Stopwatch.StartNew();
+        double last = 0, next = 0;
+        int failures = 0;
+
+        while (_running)
+        {
+            double now = clock.Elapsed.TotalSeconds;
+            double dt = Math.Min(now - last, 0.25);
+            last = now;
+            bool drew = false;
+
+            try
+            {
+                TakePending();
+                if (_gpu == null) CreateGpu();
+
+                if (!_globalPause && _targets.Count > 0)
+                {
+                    HashSet<string> paused;
+                    lock (_gate) paused = _pausedDevices;
+
+                    _time += dt * _speed;
+                    _gpu!.PanClock += dt * _speed * _pan;
+                    _gpu.DockFrac = _dock;
+                    if (_time > 20000) _time -= 20000;   // Genauigkeit im Shader erhalten
+
+                    var scene = Scenes.Get(_scene);
+                    int cw = _cellW, ch = _cellH;
+                    UpdateVideo(scene, dt * _speed);
+                    foreach (var t in _targets)
+                    {
+                        if (paused.Contains(t.Spec.Device)) continue;
+                        _gpu!.Render(t, scene, cw, ch, (float)_time, _brightness, _glow);
+                        drew = true;
+                    }
+                    foreach (var t in _targets)
+                    {
+                        if (paused.Contains(t.Spec.Device)) continue;
+                        t.Swap?.Present(0, Vortice.DXGI.PresentFlags.None).CheckError();
+                    }
+                }
+                failures = 0;
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Zeichnen", ex);
+                DestroyGpu();
+                failures++;
+                Thread.Sleep(Math.Min(30000, 1000 * failures));
+                next = clock.Elapsed.TotalSeconds;
+                continue;
+            }
+
+            double frame = drew ? 1.0 / Math.Max(1, _fps) : 0.2;
+            next = Math.Max(next + frame, clock.Elapsed.TotalSeconds - frame);
+            double wait;
+            while (_running && (wait = next - clock.Elapsed.TotalSeconds) > 0)
+                Thread.Sleep(wait > 0.003 ? (int)(wait * 1000) - 1 : 0);
+        }
+
+        DestroyGpu();
+        Native.timeEndPeriod(1);
+    }
+
+    void UpdateVideo(SceneInfo scene, double dt)
+    {
+        if (!scene.Video)
+        {
+            if (_gpu?.HasClip == true) _gpu.ReleaseClip();   // Grafikspeicher freigeben, wenn ein anderes Motiv läuft
+            _clipLoad = null;
+            return;
+        }
+        if (_gpu!.HasClip)
+        {
+            _videoTime = (_videoTime + dt) % _clipLength;
+            _gpu.VideoTime = _videoTime;
+            return;
+        }
+
+        // Video (neu) vorbereiten: einmal dekodieren, in die Grafikkarte laden, die eigene Kopie wieder freigeben.
+        // Nach einem Grafikgerät-Neustart passiert das erneut (ca. 2 s).
+        if (_clipLoad == null)
+        {
+            if (Environment.TickCount64 < _clipRetryAt) return;
+            _clipLoad = Task.Run(() => VideoClip.Load(VideoAsset.Path));
+        }
+        if (!_clipLoad.IsCompleted) return;
+        var load = _clipLoad;
+        _clipLoad = null;
+        if (load.IsFaulted)
+        {
+            Log.Error("Video laden", load.Exception!.GetBaseException());
+            _clipRetryAt = Environment.TickCount64 + 60_000;   // nicht in jedem Bild erneut versuchen
+            return;
+        }
+        var clip = load.Result;
+        _gpu.UploadClip(clip);
+        _clipLength = clip.Length;
+        if (_videoTime >= _clipLength) _videoTime = 0;
+        _gpu.VideoTime = _videoTime;
+        clip.Frames = Array.Empty<byte[]>();
+        GC.Collect(2, GCCollectionMode.Aggressive, true, true);   // Dekodier-Puffer und Bilder freigeben
+    }
+    void TakePending()
+    {
+        List<TargetSpec>? specs;
+        Action? released;
+        lock (_gate)
+        {
+            specs = _pendingSpecs;
+            released = _pendingReleased;
+            _pendingSpecs = null;
+            _pendingReleased = null;
+        }
+        if (specs == null) return;
+
+        DisposeTargets();
+        _specs = specs;
+        if (_gpu != null) CreateTargets();
+        if (released != null) _ui.Post(_ => released(), null);
+    }
+
+    void CreateGpu()
+    {
+        _gpu = new Gpu();
+        CreateTargets();
+    }
+
+    void CreateTargets()
+    {
+        foreach (var spec in _specs)
+        {
+            try { _targets.Add(_gpu!.CreateWindowTarget(spec)); }
+            catch (Exception ex) { Log.Error($"Fenster {spec.Device}", ex); }
+        }
+    }
+
+    void DisposeTargets()
+    {
+        foreach (var t in _targets) t.Dispose();
+        _targets.Clear();
+        if (_gpu != null)
+        {
+            _gpu.Ctx.ClearState();
+            _gpu.Ctx.Flush();
+        }
+    }
+
+    void DestroyGpu()
+    {
+        try
+        {
+            DisposeTargets();
+            _gpu?.Dispose();
+        }
+        catch (Exception ex) { Log.Error("Aufräumen", ex); }
+        _gpu = null;
+    }
+
+    public void Dispose()
+    {
+        _running = false;
+        _thread.Join(3000);
+    }
+}

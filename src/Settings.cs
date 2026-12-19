@@ -1,0 +1,172 @@
+using System.Text.Json;
+using Microsoft.Win32;
+
+namespace AsciiWallpaper;
+
+internal enum MonitorMode { Span = 0, PerMonitor = 1, PrimaryOnly = 2 }
+
+/// <summary>Ein Motiv mit seinen Zeichensätzen (je von dünn nach dicht).</summary>
+internal sealed record SceneInfo(int Id, string Name, string[] Ramps, bool Video = false)
+{
+    /// <summary>Alle Zeichen hintereinander; Stelle 0 ist immer das Leerzeichen.</summary>
+    public string Atlas => " " + string.Concat(Ramps);
+
+    /// <summary>#defines, damit der Shader weiß, wo welcher Zeichensatz im Atlas liegt.</summary>
+    public string Defines
+    {
+        get
+        {
+            var sb = new System.Text.StringBuilder();
+            int start = 1;
+            for (int i = 0; i < Ramps.Length; i++)
+            {
+                sb.Append($"#define RAMP{i} float2({start}.0, {Ramps[i].Length}.0)\n");
+                start += Ramps[i].Length;
+            }
+            return sb.ToString();
+        }
+    }
+}
+
+internal static class Scenes
+{
+    public static readonly SceneInfo[] All =
+    {
+        //                       Wasser, Schaum,        Sand, Funkeln     – aus dem Strandvideo
+        new(0, "Brandung",   new[] { "-=~+",  ".:~+*ox%#08@",  ".:,'", "*+o'" }, Video: true),
+        //                       Wasser,        Fische/Blätter, Funkeln – komplett berechnet, ohne Video
+        new(3, "Koi-Teich",  new[] { "-=+*", ".oO0@", "+*#%", "*", "-=|#O" }),
+    };
+
+    public static SceneInfo Get(int id) => All.FirstOrDefault(s => s.Id == id) ?? All[0];
+}
+
+internal sealed class AppSettings
+{
+    public int Scene { get; set; } = 0;
+    /// <summary>Bei jedem Start zufällig eines der Motive wählen.</summary>
+    public bool RandomScene { get; set; } = false;
+    /// <summary>Tempo des Kamera-Schwenks im Koi-Teich (0 = aus).</summary>
+    public int PanPercent { get; set; } = 50;
+    /// <summary>Holzsteg im Koi-Teich als Ablage für die Desktop-Symbole.</summary>
+    public bool Dock { get; set; } = true;
+    public int DockX { get; set; } = 28;       // Mitte, % der Gesamtbreite
+    public int DockY { get; set; } = 50;       // Mitte, % der Gesamthöhe
+    public int DockW { get; set; } = 22;       // % der Gesamtbreite
+    public int DockH { get; set; } = 55;       // % der Gesamthöhe
+    public MonitorMode Monitors { get; set; } = MonitorMode.Span;
+    public int CellHeight { get; set; } = 13;
+    /// <summary>Breite der Lücke zwischen nebeneinanderstehenden Bildschirmen (Rahmen), in Pixeln.</summary>
+    public int BezelGap { get; set; } = 0;
+    public int SpeedPercent { get; set; } = 100;
+    public int BrightnessPercent { get; set; } = 100;
+    public int GlowPercent { get; set; } = 100;
+    public int Fps { get; set; } = 30;
+    public bool PauseOnFullscreen { get; set; } = true;
+    public bool PauseOnMaximized { get; set; } = false;
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int CellWidth => CellWidthFor(CellHeight);
+
+    /// <summary>Alles auf die Werte zurück, mit denen die App ausgeliefert wird.</summary>
+    public void ResetToDefaults()
+    {
+        var d = new AppSettings();
+        Scene = d.Scene; RandomScene = d.RandomScene; PanPercent = d.PanPercent; Dock = d.Dock; DockX = d.DockX; DockY = d.DockY; DockW = d.DockW; DockH = d.DockH; Monitors = d.Monitors; BezelGap = d.BezelGap; CellHeight = d.CellHeight; SpeedPercent = d.SpeedPercent;
+        BrightnessPercent = d.BrightnessPercent; GlowPercent = d.GlowPercent; Fps = d.Fps;
+        PauseOnFullscreen = d.PauseOnFullscreen; PauseOnMaximized = d.PauseOnMaximized;
+    }
+
+    public static int CellWidthFor(int cellHeight) => Math.Max(4, (int)Math.Round(cellHeight * 0.78));
+
+    static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
+
+    public static string Dir { get; } = ResolveDir();
+    static string FilePath => Path.Combine(Dir, "settings.json");
+
+    // Einstellungen liegen neben der .exe (zum Mitnehmen), sonst unter %LOCALAPPDATA%
+    static string ResolveDir()
+    {
+        string exeDir = AppContext.BaseDirectory;
+        try
+        {
+            string probe = Path.Combine(exeDir, ".schreibtest");
+            File.WriteAllText(probe, "");
+            File.Delete(probe);
+            return exeDir;
+        }
+        catch
+        {
+            string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AsciiWallpaper");
+            Directory.CreateDirectory(dir);
+            return dir;
+        }
+    }
+
+    public static AppSettings Load()
+    {
+        try
+        {
+            if (File.Exists(FilePath))
+            {
+                var s = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath), Json) ?? new AppSettings();
+                if (!Scenes.All.Any(x => x.Id == s.Scene)) s.Scene = 0;
+                if (s.RandomScene) s.Scene = Scenes.All[Random.Shared.Next(Scenes.All.Length)].Id;   // jedes Mal ein anderes Motiv
+                return s;
+            }
+        }
+        catch (Exception ex) { Log.Error("Einstellungen laden", ex); }
+        return new AppSettings();
+    }
+
+    public void Save()
+    {
+        try { File.WriteAllText(FilePath, JsonSerializer.Serialize(this, Json)); }
+        catch (Exception ex) { Log.Error("Einstellungen speichern", ex); }
+    }
+}
+
+internal static class Autostart
+{
+    const string Key = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    const string Name = "AsciiWallpaper";
+
+    static string Command => $"\"{Environment.ProcessPath}\"";
+
+    public static bool IsEnabled
+    {
+        get
+        {
+            using var k = Registry.CurrentUser.OpenSubKey(Key);
+            return k?.GetValue(Name) is string v && string.Equals(v, Command, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
+    public static void Set(bool on)
+    {
+        using var k = Registry.CurrentUser.CreateSubKey(Key);
+        if (on) k.SetValue(Name, Command);
+        else k.DeleteValue(Name, false);
+    }
+}
+
+internal static class Log
+{
+    static readonly object Gate = new();
+
+    public static void Error(string what, Exception ex) => Write($"FEHLER {what}: {ex}");
+
+    public static void Write(string line)
+    {
+        try
+        {
+            lock (Gate)
+            {
+                string path = Path.Combine(AppSettings.Dir, "AsciiWallpaper.log");
+                if (File.Exists(path) && new FileInfo(path).Length > 512 * 1024) File.Delete(path);
+                File.AppendAllText(path, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}  {line}{Environment.NewLine}");
+            }
+        }
+        catch { }
+    }
+}
