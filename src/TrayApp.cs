@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+﻿using System.Runtime.InteropServices;
 using Microsoft.Win32;
 using static AsciiWallpaper.Native;
 
@@ -22,7 +22,10 @@ internal sealed class TrayApp : ApplicationContext
     readonly System.Windows.Forms.Timer _save = new() { Interval = 800 };
     readonly System.Windows.Forms.Timer _update = new() { Interval = 6 * 60 * 60 * 1000 };   // alle 6 Stunden
     bool _updating;
-    SettingsForm? _form;
+    Form? _form;
+    ISettingsWindow? View => _form as ISettingsWindow;
+    string _updText = Updater.Supported ? "noch nicht geprüft" : "entwicklungs-build";
+    bool _updOk;
     bool _userPaused, _locked, _exiting;
 
     public TrayApp(EventWaitHandle showEvent, bool openSettings, string? justUpdated = null)
@@ -42,7 +45,7 @@ internal sealed class TrayApp : ApplicationContext
         _tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) ShowSettings(); };
 
         _watch.Tick += (_, _) => Watch();
-        _rebuild.Tick += (_, _) => { _rebuild.Stop(); BuildWallpaper(); _form?.RefreshMonitors(); };
+        _rebuild.Tick += (_, _) => { _rebuild.Stop(); BuildWallpaper(); View?.RefreshMonitors(); };
         _save.Tick += (_, _) => { _save.Stop(); _s.Save(); };
 
         _msg = new MessageWindow(ScheduleRebuild);
@@ -70,6 +73,7 @@ internal sealed class TrayApp : ApplicationContext
         if (!Updater.Supported)
         {
             if (manual) _tray.ShowBalloonTip(4000, "ASCII-Hintergrund", "Diese Fassung aktualisiert sich nicht selbst (Entwicklungs-Build).", ToolTipIcon.Info);
+            Status("entwicklungs-build", false);
             return;
         }
         if (!manual && !_s.AutoUpdate) return;
@@ -80,23 +84,36 @@ internal sealed class TrayApp : ApplicationContext
             if (r == null)
             {
                 if (manual) _tray.ShowBalloonTip(4000, "ASCII-Hintergrund", $"Version {Updater.Current} ist aktuell.", ToolTipIcon.Info);
+                Status($"aktuell, geprüft {DateTime.Now:HH:mm}", true);
                 return;
             }
             Log.Write($"Neue Version {r.Version} gefunden, wird geladen");
+            Status($"v{r.Version} wird geladen …", false);
             if (manual) _tray.ShowBalloonTip(4000, "ASCII-Hintergrund", $"Version {r.Version} wird geladen …", ToolTipIcon.Info);
             if (await Updater.InstallAsync(r) && !_exiting)
             {
                 Updater.StartNewVersion(r.Version);
                 ExitApp();
             }
-            else if (manual) _tray.ShowBalloonTip(4000, "ASCII-Hintergrund", "Update fehlgeschlagen, Details im Log.", ToolTipIcon.Warning);
+            else
+            {
+                Status("update fehlgeschlagen", false);
+                if (manual) _tray.ShowBalloonTip(4000, "ASCII-Hintergrund", "Update fehlgeschlagen, Details im Log.", ToolTipIcon.Warning);
+            }
         }
         catch (Exception ex)
         {
             Log.Error("Update prüfen", ex);   // kein Internet o. ä.: beim nächsten Mal wieder
+            Status("github nicht erreichbar", false);
             if (manual) _tray.ShowBalloonTip(4000, "ASCII-Hintergrund", "GitHub nicht erreichbar.", ToolTipIcon.Warning);
         }
         finally { _updating = false; }
+    }
+
+    void Status(string text, bool ok)
+    {
+        _updText = text; _updOk = ok;
+        View?.SetUpdateStatus(text, ok);
     }
 
     // ------------------------------------------------------------ Hintergrund
@@ -177,7 +194,7 @@ internal sealed class TrayApp : ApplicationContext
     {
         _renderer.Apply(_s);
         UpdateMenu();
-        _form?.SyncFromSettings();
+        View?.SyncFromSettings();
         _save.Stop();
         _save.Start();
         Watch();
@@ -194,7 +211,9 @@ internal sealed class TrayApp : ApplicationContext
         if (_exiting) return;
         if (_form == null || _form.IsDisposed)
         {
-            _form = new SettingsForm(_s, _icon, SettingsChanged, LayoutChanged);
+            _form = WebSettingsForm.Available
+                ? new WebSettingsForm(_s, _icon, SettingsChanged, LayoutChanged, () => _ = CheckForUpdate(manual: true), _updText, _updOk)
+                : new SettingsForm(_s, _icon, SettingsChanged, LayoutChanged);
             _form.FormClosed += (_, _) => _form = null;
         }
         if (_form.WindowState == FormWindowState.Minimized) _form.WindowState = FormWindowState.Normal;

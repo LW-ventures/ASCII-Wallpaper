@@ -5,3 +5,5 @@ dist*/
 test/
 *.log
 settings.json
+Release/
+Alte-Versionen/

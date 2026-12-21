@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<title>ASCII-Hintergrund</title>
+<style>
+/* =====================================================================
+   Gemeinsamer Aufbau. Zwei Looks: data-look="terminal" (Standard) und
+   data-look="windows" (wie die Windows-11-Einstellungen, hell/dunkel nach System).
+   ===================================================================== */
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { overflow: hidden; user-select: none; -webkit-font-smoothing: antialiased; }
+button { font: inherit; color: inherit; }
+.app { height: 100%; display: grid; grid-template-columns: var(--nav-w) 1fr; }
+nav { display: flex; flex-direction: column; min-height: 0; }
+nav .links { display: flex; flex-direction: column; }
+nav .links button { all: unset; cursor: pointer; display: flex; align-items: center; position: relative; }
+nav .foot { margin-top: auto; }
+main { overflow-y: auto; min-height: 0; scroll-behavior: smooth; }
+section { scroll-margin-top: 12px; }
+.row { display: grid; align-items: center; }
+.row .ic { display: none; }
+.row .lbl small { display: none; }
+.ctl { display: flex; align-items: center; justify-content: flex-end; gap: 12px; min-width: 0; }
+.val { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.slider { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; }
+.slider input { width: 100%; margin: 0; }
+.opts { display: flex; flex-wrap: wrap; }
+.opts button { all: unset; cursor: pointer; white-space: nowrap; }
+.tg { all: unset; cursor: pointer; }
+.hint { margin: 0; }
+.dis { opacity: .38; pointer-events: none; }
+.prev { background-size: cover; background-position: 30% 50%; }
+.btns { display: flex; flex-wrap: wrap; }
+.btn { all: unset; cursor: pointer; white-space: nowrap; }
+.btn:active { transform: translateY(1px); }
+@media (prefers-reduced-motion: reduce) { main { scroll-behavior: auto; } * { transition: none !important; } }
+
+/* ============================== TERMINAL ============================== */
+body[data-look="terminal"] {
+  --bg: #0a0c0c; --line: #1f2a28; --txt: #c9d4d1; --hi: #e6efec; --dim: #6f7d79; --faint: #3a4744; --acc: #5cd6c4;
+  --nav-w: 200px;
+  background: var(--bg); color: var(--txt);
+  font: 13px/1.55 "Cascadia Mono", "Cascadia Code", Consolas, monospace;
+}
+body[data-look="terminal"] ::selection { background: var(--acc); color: var(--bg); }
+body[data-look="terminal"] nav { border-right: 1px solid var(--line); padding: 18px 0 16px; }
+body[data-look="terminal"] .brand { padding: 0 18px 16px; color: var(--acc); font-weight: 700; }
+body[data-look="terminal"] .brand span { color: var(--dim); font-weight: 400; }
+body[data-look="terminal"] nav .links button { padding: 6px 18px; color: var(--dim); }
+body[data-look="terminal"] nav .links button::before { content: "  "; white-space: pre; }
+body[data-look="terminal"] nav .links button:hover { color: var(--txt); }
+body[data-look="terminal"] nav .links button.on { color: var(--bg); background: var(--acc); }
+body[data-look="terminal"] nav .links button.on::before { content: "> "; }
+body[data-look="terminal"] nav .links .ni, body[data-look="terminal"] .ic, body[data-look="terminal"] .brand .fi, body[data-look="terminal"] .pinfo .t, body[data-look="terminal"] .pinfo .s, body[data-look="terminal"] .brand .bw { display: none; }
+body[data-look="terminal"] nav .links button { text-transform: lowercase; }
+body[data-look="terminal"] .slider { flex: none; }
+body[data-look="windows"] .brand .bt { display: none; }
+body[data-look="terminal"] nav .foot { padding: 0 18px; color: var(--dim); font-size: 12px; }
+body[data-look="terminal"] nav .foot b { color: var(--txt); font-weight: 400; }
+body[data-look="terminal"] nav .foot .st.ok { color: var(--acc); }
+body[data-look="terminal"] main { padding: 22px 30px 40px; }
+body[data-look="terminal"] main::-webkit-scrollbar { width: 10px; }
+body[data-look="terminal"] main::-webkit-scrollbar-thumb { background: var(--line); }
+body[data-look="terminal"] section { margin-bottom: 30px; }
+body[data-look="terminal"] h2 { font-size: 13px; font-weight: 500; color: var(--acc); margin: 0 0 12px; text-transform: lowercase; }
+body[data-look="terminal"] h2::before { content: "> "; color: var(--faint); }
+body[data-look="terminal"] .sub { display: none; }
+body[data-look="terminal"] .prev { height: 190px; border: 1px solid var(--line); margin-bottom: 16px; position: relative; }
+body[data-look="terminal"] .prev .pn { position: absolute; left: 12px; bottom: 10px; background: var(--bg); padding: 2px 8px; color: var(--acc); text-transform: lowercase; }
+body[data-look="terminal"] .prev .ps { display: none; }
+body[data-look="terminal"] .row { grid-template-columns: 170px 1fr; gap: 14px; padding: 5px 0; min-height: 30px; }
+body[data-look="terminal"] .lbl { text-transform: lowercase; }
+body[data-look="terminal"] .val { min-width: 64px; color: var(--hi); }
+body[data-look="terminal"] .slider .bar { color: var(--faint); white-space: pre; overflow: hidden; }
+body[data-look="terminal"] .slider .bar i { font-style: normal; color: var(--acc); }
+body[data-look="terminal"] .slider input { position: absolute; inset: 0; opacity: 0; cursor: pointer; height: 100%; }
+body[data-look="terminal"] .slider:focus-within .bar { outline: 1px dashed var(--dim); outline-offset: 3px; }
+body[data-look="terminal"] .ctl { justify-content: flex-start; }
+body[data-look="terminal"] .opts { gap: 6px; }
+body[data-look="terminal"] .opts button { padding: 2px 10px; border: 1px solid #2a3633; color: #8b9894; text-transform: lowercase; }
+body[data-look="terminal"] .opts button:hover { color: var(--txt); }
+body[data-look="terminal"] .opts button.on { border-color: var(--acc); color: var(--acc); }
+body[data-look="terminal"] .opts button:focus-visible, body[data-look="terminal"] .btn:focus-visible, body[data-look="terminal"] .tg:focus-visible { outline: 1px dashed var(--dim); outline-offset: 2px; }
+body[data-look="terminal"] .row.chk { grid-template-columns: 1fr; cursor: pointer; }
+body[data-look="terminal"] .row.chk .ctl { display: none; }
+body[data-look="terminal"] .row.chk .lbl::before { content: "[ ] "; color: var(--acc); white-space: pre; }
+body[data-look="terminal"] .row.chk.on .lbl::before { content: "[x] "; }
+body[data-look="terminal"] .row.chk:hover .lbl { color: var(--hi); }
+body[data-look="terminal"] .hint { color: var(--dim); padding: 2px 0 8px; text-transform: lowercase; }
+body[data-look="terminal"] .hint::before { content: "# "; color: var(--faint); }
+body[data-look="terminal"] .btns { gap: 10px; margin-top: 14px; }
+body[data-look="terminal"] .btn { padding: 5px 14px; border: 1px solid #2a3633; color: var(--txt); text-transform: lowercase; }
+body[data-look="terminal"] .btn:hover { border-color: var(--acc); color: var(--acc); }
+
+/* ============================== WINDOWS 11 ============================== */
+body[data-look="windows"] {
+  --bg: #202020; --nav: #202020; --card: #2b2b2b; --card2: #2f2f2f; --line: #1d1d1d; --txt: #ffffff; --sub: #cfcfcf; --dim: #9d9d9d;
+  --acc: #60cdff; --on-acc: #000000; --ctrl: #3a3a3a; --ctrl-line: #454545;
+  --nav-w: 280px;
+  background: var(--bg); color: var(--txt);
+  font: 14px/1.43 "Segoe UI Variable Text", "Segoe UI", sans-serif;
+}
+@media (prefers-color-scheme: light) {
+  body[data-look="windows"] {
+    --bg: #f3f3f3; --nav: #f3f3f3; --card: #fbfbfb; --card2: #f9f9f9; --line: #e5e5e5; --txt: #1b1b1b; --sub: #444; --dim: #6b6b6b;
+    --acc: #005fb8; --on-acc: #ffffff; --ctrl: #fdfdfd; --ctrl-line: #d6d6d6;
+  }
+}
+body[data-look="windows"] .fi { font-family: "Segoe Fluent Icons", "Segoe MDL2 Assets"; font-style: normal; font-size: 16px; line-height: 1; }
+body[data-look="windows"] nav { padding: 14px 6px 14px; background: var(--nav); }
+body[data-look="windows"] .brand { display: flex; align-items: center; gap: 10px; padding: 4px 14px 18px; font-size: 12px; color: var(--sub); }
+body[data-look="windows"] .brand b { font-weight: 400; }
+body[data-look="windows"] .brand span { display: none; }
+body[data-look="windows"] nav .links { gap: 3px; }
+body[data-look="windows"] nav .links button { gap: 14px; padding: 9px 14px; border-radius: 4px; }
+body[data-look="windows"] nav .links button:hover { background: color-mix(in srgb, var(--txt) 6%, transparent); }
+body[data-look="windows"] nav .links button.on { background: color-mix(in srgb, var(--txt) 9%, transparent); }
+body[data-look="windows"] nav .links button.on::before { content: ""; position: absolute; left: 0; top: 11px; bottom: 11px; width: 3px; border-radius: 3px; background: var(--acc); }
+body[data-look="windows"] nav .foot { padding: 0 14px; font-size: 12px; color: var(--dim); }
+body[data-look="windows"] nav .foot b { color: var(--sub); font-weight: 400; }
+body[data-look="windows"] main { padding: 8px 36px 40px 28px; }
+body[data-look="windows"] main::-webkit-scrollbar { width: 6px; }
+body[data-look="windows"] main::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--txt) 30%, transparent); border-radius: 3px; }
+body[data-look="windows"] section { margin-bottom: 26px; }
+body[data-look="windows"] h2 { font: 600 20px/1.3 "Segoe UI Variable Display", "Segoe UI", sans-serif; margin: 10px 0 12px; }
+body[data-look="windows"] .sub { font-weight: 600; margin: 18px 0 8px; }
+body[data-look="windows"] .prevwrap { display: grid; grid-template-columns: 300px 1fr; gap: 22px; align-items: center; margin-bottom: 14px; }
+body[data-look="windows"] .prev { height: 160px; border-radius: 8px; border: 1px solid var(--line); }
+body[data-look="windows"] .prev .pn, body[data-look="windows"] .prev .ps { display: none; }
+body[data-look="windows"] .pinfo .t { font-size: 20px; font-weight: 600; }
+body[data-look="windows"] .pinfo .s { color: var(--sub); margin: 2px 0 12px; }
+body[data-look="windows"] .row { grid-template-columns: auto 1fr auto; gap: 16px; background: var(--card); border: 1px solid var(--line); border-radius: 4px; padding: 12px 16px; min-height: 64px; margin-bottom: 3px; }
+body[data-look="windows"] .row .ic { display: block; color: var(--sub); width: 20px; text-align: center; font-size: 18px; }
+body[data-look="windows"] .row .lbl small { display: block; color: var(--dim); font-size: 12px; }
+body[data-look="windows"] .ctl { min-width: 260px; }
+body[data-look="windows"] .val { min-width: 48px; color: var(--sub); }
+body[data-look="windows"] .slider { flex: 0 1 180px; }
+body[data-look="windows"] .slider .bar { display: none; }
+body[data-look="windows"] .slider input { accent-color: var(--acc); }
+body[data-look="windows"] .opts { gap: 4px; background: var(--card2); border: 1px solid var(--ctrl-line); border-radius: 4px; padding: 2px; }
+body[data-look="windows"] .opts button { padding: 5px 12px; border-radius: 3px; color: var(--sub); }
+body[data-look="windows"] .opts button:hover { background: color-mix(in srgb, var(--txt) 6%, transparent); }
+body[data-look="windows"] .opts button.on { background: var(--acc); color: var(--on-acc); }
+body[data-look="windows"] .tg { width: 40px; height: 20px; border-radius: 20px; border: 1px solid var(--sub); position: relative; flex: none; }
+body[data-look="windows"] .tg::after { content: ""; position: absolute; top: 4px; left: 4px; width: 12px; height: 12px; border-radius: 50%; background: var(--sub); transition: transform .2s cubic-bezier(.16,1,.3,1); }
+body[data-look="windows"] .row.chk { cursor: pointer; }
+body[data-look="windows"] .row.chk.on .tg { background: var(--acc); border-color: var(--acc); }
+body[data-look="windows"] .row.chk.on .tg::after { background: var(--on-acc); transform: translateX(20px); }
+body[data-look="windows"] .row.chk .tgl { color: var(--sub); min-width: 26px; text-align: right; }
+body[data-look="windows"] .hint { color: var(--dim); font-size: 12px; padding: 0 2px 8px; }
+body[data-look="windows"] .btns { gap: 8px; margin-top: 14px; }
+body[data-look="windows"] .btn { padding: 6px 16px; border-radius: 4px; background: var(--ctrl); border: 1px solid var(--ctrl-line); }
+body[data-look="windows"] .btn:hover { background: color-mix(in srgb, var(--ctrl) 85%, var(--txt)); }
+body[data-look="windows"] .btn.acc { background: var(--acc); border-color: var(--acc); color: var(--on-acc); }
+body[data-look="windows"] :focus-visible { outline: 2px solid var(--txt); outline-offset: 2px; }
+body[data-look="windows"] .tgl { display: inline; }
+body[data-look="terminal"] .tgl { display: none; }
+</style>
+</head>
+<body data-look="terminal">
+<div class="app">
+  <nav>
+    <div class="brand"><i class="fi">&#xE771;</i><b class="bt">ascii-hintergrund</b><b class="bw">ASCII-Hintergrund</b> <span>einstellungen</span></div>
+    <div class="links" data-nav></div>
+    <div class="foot">
+      <div><b data-version>v-</b></div>
+      <div class="st" data-update>-</div>
+    </div>
+  </nav>
+  <main data-main></main>
+</div>
+
+<script>
+/* ---------------- Aufbau ---------------- */
+const SECTIONS = [
+  { id: 'motiv', name: 'Motiv', icon: '\uE91B' },
+  { id: 'darstellung', name: 'Darstellung', icon: '\uE790' },
+  { id: 'bildschirme', name: 'Bildschirme', icon: '\uE7F4' },
+  { id: 'koi', name: 'Koi-Teich', icon: '\uE909' },
+  { id: 'system', name: 'System', icon: '\uE713' },
+];
+const SLIDERS = {
+  cell:   { n: 'Zeichengröße', d: 'Kleiner heißt feiner und mehr Zeichen', min: 8, max: 32, u: ' px', ic: '\uE8E9' },
+  speed:  { n: 'Tempo', d: 'Wie schnell sich alles bewegt', min: 25, max: 200, u: ' %', ic: '\uE916' },
+  bright: { n: 'Helligkeit', min: 40, max: 160, u: ' %', ic: '\uE706' },
+  glow:   { n: 'Leuchten', d: 'Schein um helle Zeichen', min: 0, max: 200, u: ' %', ic: '\uE945' },
+  gap:    { n: 'Rahmenabstand', d: 'Breite der Rahmen zwischen den Bildschirmen', min: 0, max: 300, u: ' px', ic: '\uE740' },
+  pan:    { n: 'Schwenken', d: 'Die Kamera gleitet langsam über den Teich', min: 0, max: 200, u: ' %', zero: 'aus', ic: '\uE7C2' },
+  dockX:  { n: 'Steg links/rechts', min: 0, max: 100, u: ' %', ic: '\uE8AB' },
+  dockY:  { n: 'Steg oben/unten', min: 0, max: 100, u: ' %', ic: '\uE8CB' },
+  dockW:  { n: 'Steg-Breite', min: 5, max: 100, u: ' %', ic: '\uE740' },
+  dockH:  { n: 'Steg-Höhe', min: 5, max: 100, u: ' %', ic: '\uE744' },
+};
+const OPTS = {
+  mode: { n: 'Aufteilung', d: 'Wie das Bild auf die Bildschirme kommt', ic: '\uE7F4', items: [[0, 'Spannen'], [1, 'Je Bildschirm'], [2, 'Nur Haupt']] },
+  fps:  { n: 'Bildrate', d: 'Mehr Bilder kosten mehr Grafikleistung', ic: '\uE714', items: [[24, '24'], [30, '30'], [60, '60']] },
+  look: { n: 'Aussehen', d: 'Aussehen dieses Fensters', ic: '\uE771', items: [['terminal', 'Terminal'], ['windows', 'Windows 11']] },
+};
+const CHECKS = {
+  random:     { n: 'Bei jedem Start zufällig wählen', ic: '\uE8B1' },
+  dock:       { n: 'Holzsteg für die Desktop-Symbole', d: 'Die Symbole liegen dann auf dem Steg', ic: '\uE8FC' },
+  autostart:  { n: 'Mit Windows starten', ic: '\uE7E8' },
+  pauseFull:  { n: 'Pausieren bei Vollbild', d: 'Spiele und Videos laufen ungestört', ic: '\uE769' },
+  pauseMax:   { n: 'Auch pausieren, wenn ein Fenster maximiert ist', ic: '\uE740' },
+  autoUpdate: { n: 'Updates automatisch installieren', d: 'Neue Versionen kommen von GitHub', ic: '\uE895' },
+};
+
+let S = null;               // aktueller Zustand aus der App
+const host = window.chrome && window.chrome.webview;
+function send(m) {
+  if (m.t === 'set' && S) { S[m.k] = m.v; if (m.k === 'scene') S.random = false; apply(S); }
+  host ? host.postMessage(m) : demo(m);
+}
+document.addEventListener('keydown', e => { if (e.key === 'Escape') send({ t: 'close' }); });
+const $ = (s, r = document) => r.querySelector(s);
+const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
+
+function row(key, def, ctl, cls = '') {
+  const r = el('div', 'row ' + cls);
+  r.dataset.k = key;
+  r.append(el('i', 'ic fi', def.ic || ''));
+  r.append(el('div', 'lbl', def.n + (def.d ? `<small>${def.d}</small>` : '')));
+  const c = el('div', 'ctl'); c.append(...ctl); r.append(c);
+  return r;
+}
+function slider(key) {
+  const d = SLIDERS[key];
+  const wrap = el('label', 'slider'), bar = el('span', 'bar'), inp = el('input'), val = el('span', 'val');
+  Object.assign(inp, { type: 'range', min: d.min, max: d.max }); inp.setAttribute('aria-label', d.n);
+  wrap.append(bar, inp);
+  inp.addEventListener('input', () => { draw(); send({ t: 'set', k: key, v: +inp.value }); });
+  function draw() {
+    const v = +inp.value, n = 30, f = Math.round((v - d.min) / (d.max - d.min) * n);
+    bar.innerHTML = '[<i>' + '='.repeat(f) + '</i>' + '-'.repeat(n - f) + ']';
+    val.textContent = d.zero && v === 0 ? d.zero : v + d.u;
+  }
+  const r = row(key, d, [wrap, val]);
+  r._set = v => { if (document.activeElement !== inp || !inp.matches(':active')) inp.value = v; draw(); };
+  return r;
+}
+function opts(key) {
+  const d = OPTS[key], box = el('div', 'opts');
+  d.items.forEach(([v, label]) => {
+    const b = el('button', '', label); b.type = 'button'; b.dataset.v = v;
+    b.onclick = () => { send({ t: 'set', k: key, v }); setOn(v); if (key === 'look') document.body.dataset.look = v; };
+    box.append(b);
+  });
+  const setOn = v => box.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v == v));
+  const r = row(key, d, [box]);
+  r._set = setOn;
+  return r;
+}
+function check(key) {
+  const d = CHECKS[key], t = el('button', 'tg'), lab = el('span', 'tgl');
+  t.type = 'button'; t.setAttribute('role', 'switch'); t.setAttribute('aria-label', d.n);
+  const r = row(key, d, [lab, t], 'chk');
+  r.onclick = () => { const v = !r.classList.contains('on'); r._set(v); send({ t: 'set', k: key, v }); };
+  r._set = v => { r.classList.toggle('on', !!v); t.setAttribute('aria-checked', !!v); lab.textContent = v ? 'Ein' : 'Aus'; };
+  return r;
+}
+
+const R = {};
+function build() {
+  const nav = $('[data-nav]'), main = $('[data-main]');
+  SECTIONS.forEach(s => {
+    const b = el('button', '', `<i class="ni fi">${s.icon}</i>${s.name}`);
+    b.dataset.s = s.id;
+    b.onclick = () => document.getElementById(s.id).scrollIntoView({ block: 'start' });
+    nav.append(b);
+  });
+  const sec = (id, name) => { const s = el('section'); s.id = id; s.append(el('h2', '', name)); main.append(s); return s; };
+
+  // Motiv
+  let s = sec('motiv', 'Motiv');
+  const pw = el('div', 'prevwrap');
+  const prev = el('div', 'prev', '<span class="pn"></span>');
+  const info = el('div', 'pinfo', '<div class="t"></div><div class="s"></div>');
+  const sc = el('div', 'opts'); sc.dataset.scenes = '';
+  info.append(sc); pw.append(prev, info); s.append(pw);
+  R.prev = prev; R.scenes = sc;
+  R.random = check('random'); s.append(R.random);
+
+  // Darstellung
+  s = sec('darstellung', 'Darstellung');
+  ['cell', 'speed', 'bright', 'glow'].forEach(k => s.append(R[k] = slider(k)));
+  s.append(R.fps = opts('fps'));
+
+  // Bildschirme
+  s = sec('bildschirme', 'Bildschirme');
+  R.mon = el('p', 'hint'); s.append(R.mon);
+  s.append(R.mode = opts('mode'));
+  s.append(R.gap = slider('gap'));
+  R.gapHint = el('p', 'hint', 'Nur beim Spannen. Bei 27" QHD sind 2 cm etwa 85 px.'); s.append(R.gapHint);
+
+  // Koi-Teich
+  s = sec('koi', 'Koi-Teich');
+  R.koiHint = el('p', 'hint'); s.append(R.koiHint);
+  R.koiBox = el('div'); s.append(R.koiBox);
+  R.koiBox.append(R.pan = slider('pan'), R.dock = check('dock'));
+  ['dockX', 'dockY', 'dockW', 'dockH'].forEach(k => R.koiBox.append(R[k] = slider(k)));
+
+  // System
+  s = sec('system', 'System');
+  ['autostart', 'pauseFull', 'pauseMax', 'autoUpdate'].forEach(k => s.append(R[k] = check(k)));
+  s.append(R.look = opts('look'));
+  const btns = el('div', 'btns');
+  const upd = el('button', 'btn acc', 'Nach Updates suchen'); upd.type = 'button'; upd.onclick = () => send({ t: 'update' });
+  const rst = el('button', 'btn', 'Zurücksetzen'); rst.type = 'button'; rst.onclick = () => send({ t: 'reset' });
+  btns.append(upd, rst); s.append(btns);
+
+  // aktiver Bereich in der Liste links
+  const io = new IntersectionObserver(es => {
+    const vis = [...main.querySelectorAll('section')].map(x => [x, x.getBoundingClientRect().top - main.getBoundingClientRect().top]);
+    const cur = vis.filter(([, t]) => t < main.clientHeight * 0.4).pop() || vis[0];
+    nav.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.s === cur[0].id));
+  }, { root: main, threshold: [0, .25, .5, .75, 1] });
+  main.querySelectorAll('section').forEach(x => io.observe(x));
+  main.addEventListener('scroll', () => { if (main.scrollTop + main.clientHeight >= main.scrollHeight - 4) nav.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.s === 'system')); }, { passive: true });
+  nav.querySelector('button').classList.add('on');
+}
+
+/* ---------------- Zustand anzeigen ---------------- */
+function apply(st) {
+  const first = !S; S = st;
+  document.body.dataset.look = st.look;
+  if (first || R.scenes.childElementCount !== st.scenes.length) {
+    R.scenes.innerHTML = '';
+    st.scenes.forEach(x => { const b = el('button', '', x.name); b.type = 'button'; b.dataset.v = x.id; b.onclick = () => { send({ t: 'set', k: 'scene', v: x.id }); showScene(x.id); }; R.scenes.append(b); });
+  }
+  showScene(st.scene);
+  for (const k of ['cell', 'speed', 'bright', 'glow', 'gap', 'pan', 'dockX', 'dockY', 'dockW', 'dockH', 'fps', 'mode', 'look', 'random', 'dock', 'autostart', 'pauseFull', 'pauseMax', 'autoUpdate']) R[k]._set(st[k]);
+  R.mon.textContent = st.monitors;
+  R.gap.classList.toggle('dis', st.mode !== 0);
+  ['dockX', 'dockY', 'dockW', 'dockH'].forEach(k => R[k].classList.toggle('dis', !st.dock));
+  $('[data-version]').textContent = 'v' + st.version;
+  setUpdate(st.update, st.updateOk);
+}
+function showScene(id) {
+  const x = S.scenes.find(s => s.id === id) || S.scenes[0];
+  R.prev.style.backgroundImage = `url(${x.img})`;
+  R.prev.style.backgroundPosition = x.pos || '';
+  $('.pn', R.prev).textContent = x.name;
+  $('.pinfo .t').textContent = x.name;
+  $('.pinfo .s').textContent = S.random ? 'Wechselt bei jedem Start' : 'Läuft jetzt auf dem Desktop';
+  R.scenes.querySelectorAll('button').forEach(b => b.classList.toggle('on', +b.dataset.v === x.id));
+  const koi = x.id === 3;
+  R.koiHint.textContent = koi ? 'Diese Einstellungen gelten nur für den Koi-Teich.' : 'Wirkt nur beim Koi-Teich. Gerade läuft ' + x.name + '.';
+  R.koiBox.classList.toggle('dimmed', !koi);
+  R.koiBox.style.opacity = koi ? '' : '.55';
+}
+function setUpdate(text, ok) {
+  const u = $('[data-update]'); u.textContent = text; u.classList.toggle('ok', !!ok);
+}
+
+if (host) host.addEventListener('message', e => {
+  const m = e.data;
+  if (m.t === 'state') apply(m.s);
+  else if (m.t === 'update') setUpdate(m.text, m.ok);
+});
+
+/* ---------------- Vorschau ohne App (nur zum Ansehen im Browser) ---------------- */
+function demo(m) {
+  if (m.t === 'ready') return apply({
+    scenes: [{ id: 0, name: 'Brandung', img: 'img/brandung.jpg' }, { id: 3, name: 'Koi-Teich', img: 'img/koi.jpg', pos: '75% 50%' }, { id: 4, name: 'Miami Vice', img: 'img/miami.jpg' }],
+    scene: 0, random: false, cell: 13, speed: 100, bright: 100, glow: 100, gap: 85, pan: 50, dock: true, dockX: 28, dockY: 50, dockW: 22, dockH: 55,
+    fps: 30, mode: 0, look: new URLSearchParams(location.search).get('look') || 'terminal', autostart: true, pauseFull: true, pauseMax: false, autoUpdate: true,
+    version: '1.3.0', monitors: '2 Bildschirme nebeneinander, zusammen 5120 × 1440', update: 'aktuell', updateOk: true,
+  });
+}
+
+build();
+send({ t: 'ready' });
+</script>
+</body>
+</html>

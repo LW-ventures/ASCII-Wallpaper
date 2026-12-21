@@ -8,7 +8,11 @@ Animierter Desktop-Hintergrund für Windows aus ASCII-Zeichen (C#, WinForms, Dir
 - **Miami Vice – Sunset Boulevard** – prozedurale Miami-Skyline im Sonnenuntergang mit Palmen, bewegten Wasserreflexen und einem offenen schwarzen Ferrari 365 GTB/4 Daytona Spider
 
 ## Einstellungen
-Über das Tray-Symbol: Motiv (oder zufällig bei jedem Start), mehrere Bildschirme mit Rahmenabstand, Zeichengröße, Tempo, Schwenken, Steg-Lage und -Größe, Helligkeit, Bildrate, Autostart.
+Über das Tray-Symbol: Motiv (oder zufällig bei jedem Start), mehrere Bildschirme mit Rahmenabstand, Zeichengröße, Tempo, Schwenken, Steg-Lage und -Größe, Helligkeit, Bildrate, Autostart, Updates.
+
+Das Fenster ist eine eingebettete Seite (`src/ui/settings.html`, angezeigt mit WebView2) mit zwei Looks: **Terminal** (Standard) und **Windows 11** (folgt Hell/Dunkel von Windows), umschaltbar unter System > Aussehen. Fehlt WebView2, öffnet sich das einfache Fenster.
+
+Einstellungen, Log und Browser-Daten liegen unter `%LOCALAPPDATA%\AsciiWallpaper`, neben der .exe liegt nur die .exe.
 
 ## Bauen
 ```
@@ -26,8 +30,8 @@ Die App prüft beim Start (nach 20 s) und danach alle 6 Stunden die neueste GitH
 1. Änderungen auf main bringen.
 2. Tag mit höherer Versionsnummer pushen, z. B.:
    ```
-   git tag v1.3.0
-   git push origin v1.3.0
+   git tag v1.4.0
+   git push origin v1.4.0
    ```
 3. Die Aktion **Release (exe für Auto-Update)** baut AsciiWallpaper.exe mit genau dieser Version und hängt sie an die Release. Ab dann aktualisieren sich alle laufenden Apps.
 

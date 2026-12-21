@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Numerics;
 
 namespace AsciiWallpaper;
@@ -16,6 +16,7 @@ internal static class Program
         if (args.Length > 1 && args[0] == "--analyze-video") return AnalyzeVideo(args[1], args.Contains("--diff-only"));
         if (args.Length > 1 && args[0] == "--write-icon") { AppIcon.WriteIco(args[1]); return 0; }
         if (args.Length > 1 && args[0] == "--settings-shot") return SettingsShot(args[1]);
+        if (args.Length > 1 && args[0] == "--settings-shot-web") return SettingsShotWeb(args[1], args.Length > 2 ? args[2] : "terminal", args.Length > 3 ? args[3] : null);
 
         if (args.Length > 0 && args[0] == "--update-test")
         {
@@ -34,6 +35,7 @@ internal static class Program
         }
 
         Updater.CleanupOld();
+        if (Updater.Supported) Autostart.Repair();
         using var showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
         ApplicationConfiguration.Initialize();
         Application.SetColorMode(SystemColorMode.Dark);
@@ -62,6 +64,32 @@ internal static class Program
         bmp.Save(path, System.Drawing.Imaging.ImageFormat.Png);
         form.Close();
         return 0;
+    }
+
+    /// <summary>Wie --settings-shot, aber für das neue Fenster: --settings-shot-web out.png [terminal|windows] [bereich]</summary>
+    static int SettingsShotWeb(string path, string look, string? section)
+    {
+        ApplicationConfiguration.Initialize();
+        Application.SetColorMode(SystemColorMode.Dark);
+        using var icon = new Icon(SystemIcons.Application, 32, 32);
+        var s = new AppSettings { Look = look, BezelGap = 85 };
+        using var form = new WebSettingsForm(s, icon, () => { }, () => { }, () => { }, "aktuell, geprüft 12:00", true);
+        form.StartPosition = FormStartPosition.Manual;
+        form.Location = new Point(40, 40);
+        form.ShowInTaskbar = false;
+        int code = 0;
+        form.Shown += async (_, _) =>
+        {
+            try
+            {
+                if (section != null) form.ScrollTo(section);
+                await form.CaptureAsync(path);
+            }
+            catch (Exception ex) { File.WriteAllText(path + ".error.txt", ex.ToString()); code = 1; }
+            form.Close();
+        };
+        Application.Run(form);
+        return code;
     }
 
     /// <summary>Lädt den Video-Clip und schreibt Dauer, CPU-Zeit und Speicher in eine Datei.</summary>

@@ -1,6 +1,6 @@
-namespace AsciiWallpaper;
+﻿namespace AsciiWallpaper;
 
-internal sealed class SettingsForm : Form
+internal sealed class SettingsForm : Form, ISettingsWindow
 {
     static readonly int[] FpsValues = { 24, 30, 60 };
     static readonly Color Muted = Color.FromArgb(150, 158, 156);
@@ -212,6 +212,8 @@ internal sealed class SettingsForm : Form
     }
 
     public void RefreshMonitors() => _monitors.Text = ScreenLayout.Describe();
+
+    public void SetUpdateStatus(string text, bool ok) { }
 
     void UpdateValueLabels()
     {

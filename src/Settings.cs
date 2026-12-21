@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using Microsoft.Win32;
 
 namespace AsciiWallpaper;
@@ -67,6 +67,8 @@ internal sealed class AppSettings
     public bool PauseOnFullscreen { get; set; } = true;
     public bool PauseOnMaximized { get; set; } = false;
     public bool AutoUpdate { get; set; } = true;     // neue Versionen von GitHub selbst laden und neu starten
+    /// <summary>Aussehen des Einstellungsfensters: "terminal" (Standard) oder "windows" (wie Windows 11).</summary>
+    public string Look { get; set; } = "terminal";
 
     [System.Text.Json.Serialization.JsonIgnore]
     public int CellWidth => CellWidthFor(CellHeight);
@@ -87,23 +89,21 @@ internal sealed class AppSettings
     public static string Dir { get; } = ResolveDir();
     static string FilePath => Path.Combine(Dir, "settings.json");
 
-    // Einstellungen liegen neben der .exe (zum Mitnehmen), sonst unter %LOCALAPPDATA%
+    // Einstellungen, Log und Browser-Daten liegen unter %LOCALAPPDATA%\AsciiWallpaper, damit neben der .exe
+    // nur die .exe selbst liegt. Eine settings.json von früher (neben der .exe) wird einmal übernommen.
     static string ResolveDir()
     {
-        string exeDir = AppContext.BaseDirectory;
+        string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AsciiWallpaper");
+        Directory.CreateDirectory(dir);
         try
         {
-            string probe = Path.Combine(exeDir, ".schreibtest");
-            File.WriteAllText(probe, "");
-            File.Delete(probe);
-            return exeDir;
+            string old = Path.Combine(AppContext.BaseDirectory, "settings.json");
+            string now = Path.Combine(dir, "settings.json");
+            if (File.Exists(old) && !File.Exists(now)) File.Copy(old, now);
+            if (File.Exists(old) && File.Exists(now)) File.Delete(old);
         }
-        catch
-        {
-            string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AsciiWallpaper");
-            Directory.CreateDirectory(dir);
-            return dir;
-        }
+        catch { }
+        return dir;
     }
 
     public static AppSettings Load()
@@ -143,6 +143,21 @@ internal static class Autostart
             using var k = Registry.CurrentUser.OpenSubKey(Key);
             return k?.GetValue(Name) is string v && string.Equals(v, Command, StringComparison.OrdinalIgnoreCase);
         }
+    }
+
+    /// <summary>Wurde die App verschoben (z. B. in den Release-Ordner), zeigt der Autostart-Eintrag dorthin.</summary>
+    public static void Repair()
+    {
+        try
+        {
+            using var k = Registry.CurrentUser.OpenSubKey(Key, true);
+            if (k?.GetValue(Name) is string v && !string.Equals(v, Command, StringComparison.OrdinalIgnoreCase))
+            {
+                k.SetValue(Name, Command);
+                Log.Write($"Autostart umgestellt: {v} -> {Command}");
+            }
+        }
+        catch (Exception ex) { Log.Error("Autostart reparieren", ex); }
     }
 
     public static void Set(bool on)

@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
@@ -13,7 +13,7 @@
     <RootNamespace>AsciiWallpaper</RootNamespace>
     <Product>ASCII-Hintergrund</Product>
     <AssemblyTitle>ASCII-Hintergrund</AssemblyTitle>
-    <Version>1.2.0</Version>
+    <Version>1.3.0</Version>
     <SatelliteResourceLanguages>de</SatelliteResourceLanguages>
     <NoWarn>$(NoWarn);WFO5001;WFO5002;CA1416</NoWarn>
   </PropertyGroup>
@@ -26,9 +26,12 @@
     <EmbeddedResource Include="Shaders\scenes.hlsl" LogicalName="scenes.hlsl" />
     <EmbeddedResource Include="..\assets\brandung.mp4" LogicalName="brandung.mp4" />
     <EmbeddedResource Include="..\assets\miami-vice.mp4" LogicalName="miami-vice.mp4" />
+    <EmbeddedResource Include="ui\settings.html" LogicalName="ui/settings.html" />
+    <EmbeddedResource Include="ui\img\*.jpg" LogicalName="ui/img/%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
     <PackageReference Include="Vortice.Direct3D11" Version="3.*" />
     <PackageReference Include="Vortice.D3DCompiler" Version="3.*" />
     <PackageReference Include="Vortice.MediaFoundation" Version="3.*" />
