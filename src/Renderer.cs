@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 
 namespace AsciiWallpaper;
 
@@ -207,7 +207,7 @@ internal sealed class Renderer : IDisposable
         if (_videoTime >= _clipLength) _videoTime = 0;
         _gpu.VideoTime = _videoTime;
         clip.Frames = Array.Empty<byte[]>();
-        GC.Collect(2, GCCollectionMode.Aggressive, true, true);
+        Memory.Trim();   // Video liegt jetzt auf der Grafikkarte, die Kopien im RAM werden nicht mehr gebraucht
     }
     void TakePending()
     {

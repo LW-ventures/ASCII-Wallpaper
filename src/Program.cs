@@ -15,7 +15,9 @@ internal static class Program
         if (args.Length > 1 && args[0] == "--bench-video") return BenchVideo(args[1]);
         if (args.Length > 1 && args[0] == "--analyze-video") return AnalyzeVideo(args[1], args.Contains("--diff-only"));
         if (args.Length > 1 && args[0] == "--write-icon") { AppIcon.WriteIco(args[1]); return 0; }
+        if (args.Length > 1 && args[0] == "--icon-sheet") { AppIcon.Sheet(args[1]); return 0; }
         if (args.Length > 1 && args[0] == "--settings-shot") return SettingsShot(args[1]);
+        if (args.Length > 1 && args[0] == "--mem-test") return MemTest(args[1]);
         if (args.Length > 1 && args[0] == "--settings-shot-web") return SettingsShotWeb(args[1], args.Length > 2 ? args[2] : "terminal", args.Length > 3 ? args[3] : null);
 
         if (args.Length > 0 && args[0] == "--update-test")
@@ -90,6 +92,32 @@ internal static class Program
         };
         Application.Run(form);
         return code;
+    }
+
+    /// <summary>Misst den eigenen Speicher (privat) nach jedem Schritt: Start, Grafikkarte, Bildfläche 5120x1440, Video.</summary>
+    static int MemTest(string outFile)
+    {
+        var sb = new System.Text.StringBuilder();
+        void M(string what)
+        {
+            GC.Collect(2, GCCollectionMode.Aggressive, true, true);
+            Thread.Sleep(1500);
+            var p = System.Diagnostics.Process.GetCurrentProcess(); p.Refresh();
+            sb.AppendLine($"{what,-28} RAM {p.WorkingSet64 / 1048576,5} MB   privat {p.PrivateMemorySize64 / 1048576,5} MB   .NET-Heap {GC.GetTotalMemory(false) / 1048576,4} MB   GC belegt {GC.GetGCMemoryInfo().TotalCommittedBytes / 1048576,4} MB");
+        }
+        M("Start");
+        using var gpu = new Gpu(); M("Grafikkarte");
+        var spec = new TargetSpec(IntPtr.Zero, "mem", new Rectangle(0, 0, 5120, 1440), Vector2.Zero, new Vector2(5120, 1440), 0f);
+        using var target = gpu.CreateOffscreenTarget(spec); M("Bildfläche 5120x1440");
+        gpu.Render(target, Scenes.Get(3), 10, 13, 1f, 1f, 1f); M("Koi gerendert");
+        var clip = VideoClip.Load(VideoAsset.Path); M("Video dekodiert");
+        gpu.UploadClip(clip); clip.Frames = Array.Empty<byte[]>(); M("Video hochgeladen + frei");
+        gpu.Render(target, Scenes.Get(0), 10, 13, 1f, 1f, 1f); M("Brandung gerendert");
+        Memory.Trim(); M("RAM geräumt");
+        for (int k = 0; k < 300; k++) { gpu.VideoTime = k / 30f; gpu.Render(target, Scenes.Get(0), 10, 13, 1f, 1f, 1f); Thread.Sleep(16); }
+        M("300 Bilder weitergezeichnet");
+        File.WriteAllText(outFile, sb.ToString());
+        return 0;
     }
 
     /// <summary>Lädt den Video-Clip und schreibt Dauer, CPU-Zeit und Speicher in eine Datei.</summary>

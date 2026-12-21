@@ -62,7 +62,7 @@ internal sealed class TrayApp : ApplicationContext
             _tray.ShowBalloonTip(4000, "ASCII-Hintergrund", $"Auf Version {justUpdated} aktualisiert.", ToolTipIcon.Info);
         _update.Tick += (_, _) => _ = CheckForUpdate(manual: false);
         _update.Start();
-        _sync.BeginInvoke(async () => { await Task.Delay(20_000); await CheckForUpdate(manual: false); });
+        _sync.BeginInvoke(async () => { await Task.Delay(15_000); Memory.Trim(); await Task.Delay(5_000); await CheckForUpdate(manual: false); });
     }
 
     // ------------------------------------------------------------ Aktualisieren
@@ -214,7 +214,7 @@ internal sealed class TrayApp : ApplicationContext
             _form = WebSettingsForm.Available
                 ? new WebSettingsForm(_s, _icon, SettingsChanged, LayoutChanged, () => _ = CheckForUpdate(manual: true), _updText, _updOk)
                 : new SettingsForm(_s, _icon, SettingsChanged, LayoutChanged);
-            _form.FormClosed += (_, _) => _form = null;
+            _form.FormClosed += (_, _) => { _form = null; _sync.BeginInvoke(async () => { await Task.Delay(3000); Memory.Trim(); }); };
         }
         if (_form.WindowState == FormWindowState.Minimized) _form.WindowState = FormWindowState.Normal;
         _form.Show();

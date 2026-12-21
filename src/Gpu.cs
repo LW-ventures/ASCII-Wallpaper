@@ -1,4 +1,4 @@
-using System.Drawing.Drawing2D;
+﻿using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Drawing.Text;
 using System.Numerics;
@@ -219,6 +219,7 @@ internal sealed class Gpu : IDisposable
         }
         Ctx.GenerateMips(_videoSrv);
         Ctx.GenerateMips(_videoUVSrv);
+        Ctx.Flush();   // Treiber kann seine Zwischenkopien der Hochladedaten freigeben
         _videoW = w;
         _videoH = h;
         _videoN = n;
