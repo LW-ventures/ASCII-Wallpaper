@@ -48,6 +48,15 @@ internal sealed class AppSettings
     public int Scene { get; set; } = 0;
     /// <summary>Bei jedem Start zufällig eines der Motive wählen.</summary>
     public bool RandomScene { get; set; } = false;
+    /// <summary>Motive (Ids), die beim Zufall nicht drankommen sollen. Leer = alle. So sind neue Motive automatisch dabei.</summary>
+    public int[] RandomExclude { get; set; } = Array.Empty<int>();
+
+    /// <summary>Motive, aus denen der Zufall wählt (nie leer).</summary>
+    public SceneInfo[] RandomPool()
+    {
+        var pool = Scenes.All.Where(x => !RandomExclude.Contains(x.Id)).ToArray();
+        return pool.Length > 0 ? pool : Scenes.All;
+    }
     /// <summary>Tempo des Kamera-Schwenks im Koi-Teich (0 = aus).</summary>
     public int PanPercent { get; set; } = 50;
     /// <summary>Holzsteg im Koi-Teich als Ablage für die Desktop-Symbole.</summary>
@@ -77,7 +86,7 @@ internal sealed class AppSettings
     public void ResetToDefaults()
     {
         var d = new AppSettings();
-        Scene = d.Scene; RandomScene = d.RandomScene; PanPercent = d.PanPercent; Dock = d.Dock; DockX = d.DockX; DockY = d.DockY; DockW = d.DockW; DockH = d.DockH; Monitors = d.Monitors; BezelGap = d.BezelGap; CellHeight = d.CellHeight; SpeedPercent = d.SpeedPercent;
+        Scene = d.Scene; RandomScene = d.RandomScene; RandomExclude = d.RandomExclude; PanPercent = d.PanPercent; Dock = d.Dock; DockX = d.DockX; DockY = d.DockY; DockW = d.DockW; DockH = d.DockH; Monitors = d.Monitors; BezelGap = d.BezelGap; CellHeight = d.CellHeight; SpeedPercent = d.SpeedPercent;
         BrightnessPercent = d.BrightnessPercent; GlowPercent = d.GlowPercent; Fps = d.Fps;
         PauseOnFullscreen = d.PauseOnFullscreen; PauseOnMaximized = d.PauseOnMaximized; AutoUpdate = d.AutoUpdate;
     }
@@ -113,8 +122,9 @@ internal sealed class AppSettings
             if (File.Exists(FilePath))
             {
                 var s = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath), Json) ?? new AppSettings();
+                s.RandomExclude ??= Array.Empty<int>();
                 if (!Scenes.All.Any(x => x.Id == s.Scene)) s.Scene = 0;
-                if (s.RandomScene) s.Scene = Scenes.All[Random.Shared.Next(Scenes.All.Length)].Id;   // jedes Mal ein anderes Motiv
+                if (s.RandomScene) { var pool = s.RandomPool(); s.Scene = pool[Random.Shared.Next(pool.Length)].Id; }   // jedes Mal ein anderes Motiv aus der Auswahl
                 return s;
             }
         }

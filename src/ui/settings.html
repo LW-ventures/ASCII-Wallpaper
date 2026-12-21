@@ -33,6 +33,11 @@ section { scroll-margin-top: 12px; }
 .tg { all: unset; cursor: pointer; }
 .hint { margin: 0; }
 .dis { opacity: .38; pointer-events: none; }
+.pool { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .32s cubic-bezier(.16,1,.3,1), opacity .25s; opacity: 0; }
+.pool.open { grid-template-rows: 1fr; opacity: 1; }
+.pool-in { overflow: hidden; min-height: 0; }
+.pool .warn { visibility: hidden; }
+.pool .warn.show { visibility: visible; }
 .prev { background-size: cover; background-position: 30% 50%; }
 .btns { display: flex; flex-wrap: wrap; }
 .btn { all: unset; cursor: pointer; white-space: nowrap; }
@@ -91,6 +96,10 @@ body[data-look="terminal"] .row.chk .lbl::before { content: "[ ] "; color: var(-
 body[data-look="terminal"] .row.chk.on .lbl::before { content: "[x] "; }
 body[data-look="terminal"] .row.chk:hover .lbl { color: var(--hi); }
 body[data-look="terminal"] .hint { color: var(--dim); padding: 2px 0 8px; text-transform: lowercase; }
+body[data-look="terminal"] .pool-in { padding: 2px 0 6px 22px; border-left: 1px dashed var(--faint); margin-left: 6px; }
+body[data-look="terminal"] .pool .hint { padding: 4px 0 2px; }
+body[data-look="terminal"] .pool .warn { color: #e0a85c; }
+body[data-look="terminal"] .pool .warn::before { content: "! "; color: #e0a85c; }
 body[data-look="terminal"] .hint::before { content: "# "; color: var(--faint); }
 body[data-look="terminal"] .btns { gap: 10px; margin-top: 14px; }
 body[data-look="terminal"] .btn { padding: 5px 14px; border: 1px solid #2a3633; color: var(--txt); text-transform: lowercase; }
@@ -152,6 +161,10 @@ body[data-look="windows"] .row.chk.on .tg { background: var(--acc); border-color
 body[data-look="windows"] .row.chk.on .tg::after { background: var(--on-acc); transform: translateX(20px); }
 body[data-look="windows"] .row.chk .tgl { color: var(--sub); min-width: 26px; text-align: right; }
 body[data-look="windows"] .hint { color: var(--dim); font-size: 12px; padding: 0 2px 8px; }
+body[data-look="windows"] .pool .row { margin-left: 0; padding-left: 52px; min-height: 48px; border-radius: 0; margin-bottom: 1px; }
+body[data-look="windows"] .pool .row .ic { display: none; }
+body[data-look="windows"] .pool .hint { padding: 10px 2px 6px 52px; margin: 0; }
+body[data-look="windows"] .pool .warn { color: #c98a00; }
 body[data-look="windows"] .btns { gap: 8px; margin-top: 14px; }
 body[data-look="windows"] .btn { padding: 6px 16px; border-radius: 4px; background: var(--ctrl); border: 1px solid var(--ctrl-line); }
 body[data-look="windows"] .btn:hover { background: color-mix(in srgb, var(--ctrl) 85%, var(--txt)); }
@@ -283,6 +296,10 @@ function build() {
   info.append(sc); pw.append(prev, info); s.append(pw);
   R.prev = prev; R.scenes = sc;
   R.random = check('random'); s.append(R.random);
+  R.pool = el('div', 'pool'); const pin = el('div', 'pool-in'); R.pool.append(pin); s.append(R.pool);
+  pin.append(el('p', 'hint', 'Aus diesen Motiven wird beim Start gewählt:'));
+  R.poolList = el('div'); pin.append(R.poolList);
+  R.poolWarn = el('p', 'hint warn', 'Mindestens ein Motiv muss ausgewählt bleiben.'); pin.append(R.poolWarn);
 
   // Darstellung
   s = sec('darstellung', 'Darstellung');
@@ -330,10 +347,25 @@ function apply(st) {
   if (first || R.scenes.childElementCount !== st.scenes.length) {
     R.scenes.innerHTML = '';
     st.scenes.forEach(x => { const b = el('button', '', x.name); b.type = 'button'; b.dataset.v = x.id; b.onclick = () => { send({ t: 'set', k: 'scene', v: x.id }); showScene(x.id); }; R.scenes.append(b); });
+    R.poolList.innerHTML = '';
+    st.scenes.forEach(x => {
+      CHECKS['pool' + x.id] = { n: x.name };
+      const r = check('pool' + x.id);
+      r.onclick = () => {
+        const ex = new Set(S.exclude || []);
+        if (ex.has(x.id)) ex.delete(x.id); else ex.add(x.id);
+        if (ex.size >= S.scenes.length) { R.poolWarn.classList.add('show'); clearTimeout(R.poolT); R.poolT = setTimeout(() => R.poolWarn.classList.remove('show'), 2600); return; }
+        R.poolWarn.classList.remove('show');
+        send({ t: 'set', k: 'exclude', v: [...ex] });
+      };
+      r.dataset.id = x.id; R.poolList.append(r);
+    });
   }
   showScene(st.scene);
   for (const k of ['cell', 'speed', 'bright', 'glow', 'gap', 'pan', 'dockX', 'dockY', 'dockW', 'dockH', 'fps', 'mode', 'look', 'random', 'dock', 'autostart', 'pauseFull', 'pauseMax', 'autoUpdate']) R[k]._set(st[k]);
   R.mon.textContent = st.monitors;
+  R.pool.classList.toggle('open', !!st.random);
+  R.poolList.querySelectorAll('.row').forEach(r => r._set(!(st.exclude || []).includes(+r.dataset.id)));
   R.gap.classList.toggle('dis', st.mode !== 0);
   ['dockX', 'dockY', 'dockW', 'dockH'].forEach(k => R[k].classList.toggle('dis', !st.dock));
   $('[data-version]').textContent = 'v' + st.version;
@@ -366,7 +398,7 @@ if (host) host.addEventListener('message', e => {
 function demo(m) {
   if (m.t === 'ready') return apply({
     scenes: [{ id: 0, name: 'Brandung', img: 'img/brandung.jpg' }, { id: 3, name: 'Koi-Teich', img: 'img/koi.jpg', pos: '75% 50%' }, { id: 4, name: 'Miami Vice', img: 'img/miami.jpg' }],
-    scene: 0, random: false, cell: 13, speed: 100, bright: 100, glow: 100, gap: 85, pan: 50, dock: true, dockX: 28, dockY: 50, dockW: 22, dockH: 55,
+    scene: 0, random: true, exclude: [4], cell: 13, speed: 100, bright: 100, glow: 100, gap: 85, pan: 50, dock: true, dockX: 28, dockY: 50, dockW: 22, dockH: 55,
     fps: 30, mode: 0, look: new URLSearchParams(location.search).get('look') || 'terminal', autostart: true, pauseFull: true, pauseMax: false, autoUpdate: true,
     version: '1.3.0', monitors: '2 Bildschirme nebeneinander, zusammen 5120 × 1440', update: 'aktuell', updateOk: true,
   });

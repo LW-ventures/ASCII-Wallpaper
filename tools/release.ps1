@@ -1,4 +1,4 @@
-# Baut die App als einzelne .exe und legt sie in den Ordner "Release".
+﻿# Baut die App als einzelne .exe und legt sie in den Ordner "Release".
 # Was vorher in "Release" lag, wandert nach "Alte-Versionen\dist-NN" (fortlaufend nummeriert).
 # Danach liegt in "Release" nur noch die neueste AsciiWallpaper.exe.
 #
@@ -18,20 +18,31 @@ if ($LASTEXITCODE -ne 0) { throw 'Bauen fehlgeschlagen.' }
 $new = Join-Path $publish 'AsciiWallpaper.exe'
 $version = (Get-Item $new).VersionInfo.ProductVersion.Split('+')[0]
 
-# Läuft die App gerade aus "Release"? Dann kurz beenden und am Ende neu starten.
-$exe = Join-Path $release 'AsciiWallpaper.exe'
-$running = Get-Process AsciiWallpaper -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }
-if ($running) { Write-Host 'Beende die laufende App ...'; $running | Stop-Process; Start-Sleep -Seconds 2 }
-
-# Alte Release-Fassung ins Archiv
-if (Test-Path $release) {
+# Nächste freie Archiv-Nummer
+function Next-ArchiveName {
     New-Item -ItemType Directory -Force $archive | Out-Null
     $last = Get-ChildItem $archive -Directory -Filter 'dist-*' |
         ForEach-Object { [int]($_.Name -replace '\D', '') } | Measure-Object -Maximum
-    $name = 'dist-{0:00}' -f ([int]$last.Maximum + 1)
-    $oldVersion = if (Test-Path $exe) { (Get-Item $exe).VersionInfo.ProductVersion.Split('+')[0] } else { '?' }
-    $oldDate = if (Test-Path $exe) { (Get-Item $exe).LastWriteTime.ToString('dd.MM.yyyy HH:mm') } else { '' }
-    Move-Item $release (Join-Path $archive $name)
+    'dist-{0:00}' -f ([int]$last.Maximum + 1)
+}
+
+$exe = Join-Path $release 'AsciiWallpaper.exe'
+$running = Get-Process AsciiWallpaper -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }
+
+if (Test-Path $exe) {
+    $name = Next-ArchiveName
+    $oldVersion = (Get-Item $exe).VersionInfo.ProductVersion.Split('+')[0]
+    $oldDate = (Get-Item $exe).LastWriteTime.ToString('dd.MM.yyyy HH:mm')
+    if ($running) {
+        # Die laufende App nicht beenden: Kopie ins Archiv, die laufende exe nur umbenennen
+        # (geht unter Windows auch im Betrieb). Die .old räumt die neue Version beim Start weg.
+        New-Item -ItemType Directory (Join-Path $archive $name) | Out-Null
+        Copy-Item $exe (Join-Path $archive $name)
+        Remove-Item "$exe.old" -ErrorAction SilentlyContinue
+        Rename-Item $exe 'AsciiWallpaper.exe.old'
+    } else {
+        Move-Item $release (Join-Path $archive $name)
+    }
     Add-Content (Join-Path $archive 'Uebersicht.txt') ("{0}  v{1}  {2}  (war Release)" -f $name, $oldVersion, $oldDate) -Encoding UTF8
     Write-Host "Alte Fassung v$oldVersion -> Alte-Versionen\$name"
 }
@@ -39,5 +50,4 @@ if (Test-Path $release) {
 New-Item -ItemType Directory -Force $release | Out-Null
 Copy-Item $new $release
 Write-Host "Fertig: Release\AsciiWallpaper.exe ist jetzt v$version"
-
-if ($running) { Start-Process $exe -ArgumentList '--hidden' }
+if ($running) { Write-Host 'Die alte Version läuft noch. Über das Tray-Menü beenden und Release\AsciiWallpaper.exe neu starten.' }

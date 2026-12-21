@@ -135,6 +135,11 @@ internal sealed class WebSettingsForm : Form, ISettingsWindow
         {
             case "scene": _s.Scene = v.GetInt32(); _s.RandomScene = false; break;
             case "random": _s.RandomScene = v.GetBoolean(); break;
+            case "exclude":
+                var excl = v.EnumerateArray().Select(e => e.GetInt32()).Where(id => Scenes.All.Any(x => x.Id == id)).Distinct().ToArray();
+                if (excl.Length >= Scenes.All.Length) { PushState(); return; }   // mindestens ein Motiv bleibt drin
+                _s.RandomExclude = excl;
+                break;
             case "cell": _s.CellHeight = v.GetInt32(); break;
             case "speed": _s.SpeedPercent = v.GetInt32(); break;
             case "bright": _s.BrightnessPercent = v.GetInt32(); break;
@@ -218,7 +223,7 @@ internal sealed class WebSettingsForm : Form, ISettingsWindow
             s = new
             {
                 scenes,
-                scene = _s.Scene, random = _s.RandomScene,
+                scene = _s.Scene, random = _s.RandomScene, exclude = _s.RandomExclude,
                 cell = _s.CellHeight, speed = _s.SpeedPercent, bright = _s.BrightnessPercent, glow = _s.GlowPercent, fps = _s.Fps,
                 mode = (int)_s.Monitors, gap = _s.BezelGap,
                 pan = _s.PanPercent, dock = _s.Dock, dockX = _s.DockX, dockY = _s.DockY, dockW = _s.DockW, dockH = _s.DockH,
