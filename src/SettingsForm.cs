@@ -28,6 +28,7 @@ internal sealed class SettingsForm : Form
     readonly CheckBox _autostart = MakeCheck("Mit Windows starten");
     readonly CheckBox _pauseFull = MakeCheck("Pausieren, solange ein Spiel oder Video im Vollbild läuft");
     readonly CheckBox _pauseMax = MakeCheck("Auch pausieren, wenn ein Fenster maximiert ist");
+    readonly CheckBox _autoUpdate = MakeCheck("Neue Versionen automatisch installieren (von GitHub)");
     bool _loading;
 
     public SettingsForm(AppSettings s, Icon icon, Action changed, Action layoutChanged)
@@ -111,6 +112,7 @@ internal sealed class SettingsForm : Form
         AddSpan(t, _autostart);
         AddSpan(t, _pauseFull);
         AddSpan(t, _pauseMax);
+        AddSpan(t, _autoUpdate);
 
         var close = MakeButton("Schließen");
         close.Click += (_, _) => Close();
@@ -157,6 +159,7 @@ internal sealed class SettingsForm : Form
         _glow.ValueChanged += (_, _) => Change(() => _s.GlowPercent = _glow.Value);
         _pauseFull.CheckedChanged += (_, _) => Change(() => _s.PauseOnFullscreen = _pauseFull.Checked);
         _pauseMax.CheckedChanged += (_, _) => Change(() => _s.PauseOnMaximized = _pauseMax.Checked);
+        _autoUpdate.CheckedChanged += (_, _) => Change(() => _s.AutoUpdate = _autoUpdate.Checked);
         _autostart.CheckedChanged += (_, _) =>
         {
             if (_loading) return;
@@ -202,6 +205,7 @@ internal sealed class SettingsForm : Form
         _glow.Value = Math.Clamp(_s.GlowPercent, _glow.Minimum, _glow.Maximum);
         _pauseFull.Checked = _s.PauseOnFullscreen;
         _pauseMax.Checked = _s.PauseOnMaximized;
+        _autoUpdate.Checked = _s.AutoUpdate;
         try { _autostart.Checked = Autostart.IsEnabled; } catch { }
         UpdateValueLabels();
         _loading = false;

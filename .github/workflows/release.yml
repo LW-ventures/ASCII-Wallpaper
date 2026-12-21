@@ -1,0 +1,59 @@
+name: Release (exe für Auto-Update)
+
+# Ein Tag wie v1.2.0 pushen → diese Aktion baut AsciiWallpaper.exe mit Version 1.2.0
+# und hängt sie an die Release v1.2.0. Laufende Apps finden sie und aktualisieren sich selbst.
+# Wichtig: Der Dateiname muss genau "AsciiWallpaper.exe" sein, sonst findet die App das Update nicht.
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Version aus dem Tag lesen
+        id: ver
+        shell: pwsh
+        run: |
+          $v = "${{ github.ref_name }}".TrimStart('v','V')
+          "version=$v" >> $env:GITHUB_OUTPUT
+
+      - name: Einzelne exe bauen
+        run: >
+          dotnet publish src/AsciiWallpaper.csproj
+          -c Release
+          -r win-x64
+          --self-contained true
+          -p:PublishSingleFile=true
+          -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:EnableCompressionInSingleFile=true
+          -p:DebugType=none
+          -p:Version=${{ steps.ver.outputs.version }}
+          -o publish
+
+      - name: Release anlegen oder ergänzen
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag publish/AsciiWallpaper.exe --clobber
+          } else {
+            gh release create $tag publish/AsciiWallpaper.exe --title "ASCII-Hintergrund $tag" --generate-notes
+          }

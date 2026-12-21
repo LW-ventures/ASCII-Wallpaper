@@ -20,10 +20,12 @@ internal sealed class TrayApp : ApplicationContext
     readonly System.Windows.Forms.Timer _watch = new() { Interval = 1000 };
     readonly System.Windows.Forms.Timer _rebuild = new() { Interval = 1500 };
     readonly System.Windows.Forms.Timer _save = new() { Interval = 800 };
+    readonly System.Windows.Forms.Timer _update = new() { Interval = 6 * 60 * 60 * 1000 };   // alle 6 Stunden
+    bool _updating;
     SettingsForm? _form;
     bool _userPaused, _locked, _exiting;
 
-    public TrayApp(EventWaitHandle showEvent, bool openSettings)
+    public TrayApp(EventWaitHandle showEvent, bool openSettings, string? justUpdated = null)
     {
         _sync.CreateControl();
         _renderer = new Renderer(SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext());
@@ -52,6 +54,49 @@ internal sealed class TrayApp : ApplicationContext
         BuildWallpaper();
         _watch.Start();
         if (openSettings) _sync.BeginInvoke(ShowSettings);
+
+        if (justUpdated != null)
+            _tray.ShowBalloonTip(4000, "ASCII-Hintergrund", $"Auf Version {justUpdated} aktualisiert.", ToolTipIcon.Info);
+        _update.Tick += (_, _) => _ = CheckForUpdate(manual: false);
+        _update.Start();
+        _sync.BeginInvoke(async () => { await Task.Delay(20_000); await CheckForUpdate(manual: false); });
+    }
+
+    // ------------------------------------------------------------ Aktualisieren
+
+    async Task CheckForUpdate(bool manual)
+    {
+        if (_updating || _exiting) return;
+        if (!Updater.Supported)
+        {
+            if (manual) _tray.ShowBalloonTip(4000, "ASCII-Hintergrund", "Diese Fassung aktualisiert sich nicht selbst (Entwicklungs-Build).", ToolTipIcon.Info);
+            return;
+        }
+        if (!manual && !_s.AutoUpdate) return;
+        _updating = true;
+        try
+        {
+            var r = await Updater.CheckAsync();
+            if (r == null)
+            {
+                if (manual) _tray.ShowBalloonTip(4000, "ASCII-Hintergrund", $"Version {Updater.Current} ist aktuell.", ToolTipIcon.Info);
+                return;
+            }
+            Log.Write($"Neue Version {r.Version} gefunden, wird geladen");
+            if (manual) _tray.ShowBalloonTip(4000, "ASCII-Hintergrund", $"Version {r.Version} wird geladen …", ToolTipIcon.Info);
+            if (await Updater.InstallAsync(r) && !_exiting)
+            {
+                Updater.StartNewVersion(r.Version);
+                ExitApp();
+            }
+            else if (manual) _tray.ShowBalloonTip(4000, "ASCII-Hintergrund", "Update fehlgeschlagen, Details im Log.", ToolTipIcon.Warning);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("Update prüfen", ex);   // kein Internet o. ä.: beim nächsten Mal wieder
+            if (manual) _tray.ShowBalloonTip(4000, "ASCII-Hintergrund", "GitHub nicht erreichbar.", ToolTipIcon.Warning);
+        }
+        finally { _updating = false; }
     }
 
     // ------------------------------------------------------------ Hintergrund
@@ -177,6 +222,7 @@ internal sealed class TrayApp : ApplicationContext
         _pauseItem.Click += (_, _) => { _userPaused = !_userPaused; UpdateMenu(); Watch(); };
         m.Items.Add(_pauseItem);
         m.Items.Add("Einstellungen …", null, (_, _) => ShowSettings());
+        m.Items.Add("Nach Updates suchen", null, (_, _) => _ = CheckForUpdate(manual: true));
         m.Items.Add(new ToolStripSeparator());
         m.Items.Add("Beenden", null, (_, _) => ExitApp());
         m.Opening += (_, _) => UpdateMenu();
@@ -203,6 +249,7 @@ internal sealed class TrayApp : ApplicationContext
         _exiting = true;
         _watch.Stop();
         _rebuild.Stop();
+        _update.Stop();
         SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
         SystemEvents.SessionSwitch -= OnSessionSwitch;
         _showWait.Unregister(null);

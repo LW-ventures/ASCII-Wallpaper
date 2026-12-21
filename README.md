@@ -14,4 +14,21 @@ Animierter Desktop-Hintergrund für Windows aus ASCII-Zeichen (C#, WinForms, Dir
 ```
 dotnet publish src -c Release --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o dist
 ```
-\n\n## Miami Vice\n\nDas Motiv verwendet das Referenzbild als eingebetteten, statischen MP4-Clip und läuft durch dieselbe vorhandene NV12-/ASCII-Pipeline wie „Brandung“. Es wurde kein neuer Programmeinstiegspunkt und keine zusätzliche GPU-Texturverwaltung eingeführt.\n
+
+## Miami Vice
+
+Das Motiv verwendet das Referenzbild als eingebetteten, statischen MP4-Clip und läuft durch dieselbe vorhandene NV12-/ASCII-Pipeline wie „Brandung“. Es wurde kein neuer Programmeinstiegspunkt und keine zusätzliche GPU-Texturverwaltung eingeführt.
+
+## Updates
+Die App prüft beim Start (nach 20 s) und danach alle 6 Stunden die neueste GitHub-Release. Ist sie neuer und hängt dort eine Datei **AsciiWallpaper.exe**, lädt die App sie, prüft Größe und Prüfsumme, tauscht sich selbst aus und startet neu – ohne Klick. Einstellungen und Autostart bleiben erhalten. Abschalten im Einstellungsfenster („Neue Versionen automatisch installieren“), von Hand über das Tray-Menü „Nach Updates suchen“.
+
+### Neue Version veröffentlichen
+1. Änderungen auf main bringen.
+2. Tag mit höherer Versionsnummer pushen, z. B.:
+   ```
+   git tag v1.3.0
+   git push origin v1.3.0
+   ```
+3. Die Aktion **Release (exe für Auto-Update)** baut AsciiWallpaper.exe mit genau dieser Version und hängt sie an die Release. Ab dann aktualisieren sich alle laufenden Apps.
+
+Wichtig: Der Dateiname der Release-Datei muss AsciiWallpaper.exe sein (kein ZIP), und die Versionsnummer im Tag muss höher sein als die installierte.

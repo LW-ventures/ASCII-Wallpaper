@@ -17,6 +17,14 @@ internal static class Program
         if (args.Length > 1 && args[0] == "--write-icon") { AppIcon.WriteIco(args[1]); return 0; }
         if (args.Length > 1 && args[0] == "--settings-shot") return SettingsShot(args[1]);
 
+        if (args.Length > 0 && args[0] == "--update-test")
+        {
+            // prüft und tauscht nur, ohne Neustart (Test des Update-Ablaufs)
+            var r = Updater.CheckAsync().GetAwaiter().GetResult();
+            Log.Write(r == null ? $"Update-Test: {Updater.Current} ist aktuell" : $"Update-Test: {Updater.Current} → {r.Version}, installiert: {Updater.InstallAsync(r).GetAwaiter().GetResult()}");
+            return 0;
+        }
+        Updater.WaitForOld(args);   // nach einem Update: alte Version erst ganz beenden lassen
         using var mutex = new Mutex(true, MutexName, out bool first);
         if (!first)
         {
@@ -25,6 +33,7 @@ internal static class Program
             return 0;
         }
 
+        Updater.CleanupOld();
         using var showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName);
         ApplicationConfiguration.Initialize();
         Application.SetColorMode(SystemColorMode.Dark);
@@ -32,7 +41,7 @@ internal static class Program
         AppDomain.CurrentDomain.UnhandledException += (_, e) => Log.Error("Unbehandelt", (Exception)e.ExceptionObject);
 
         bool openSettings = !args.Contains("--hidden") && !File.Exists(Path.Combine(AppSettings.Dir, "settings.json"));
-        Application.Run(new TrayApp(showEvent, openSettings));
+        Application.Run(new TrayApp(showEvent, openSettings, Updater.JustUpdatedTo(args)));
         return 0;
     }
 

@@ -66,6 +66,7 @@ internal sealed class AppSettings
     public int Fps { get; set; } = 30;
     public bool PauseOnFullscreen { get; set; } = true;
     public bool PauseOnMaximized { get; set; } = false;
+    public bool AutoUpdate { get; set; } = true;     // neue Versionen von GitHub selbst laden und neu starten
 
     [System.Text.Json.Serialization.JsonIgnore]
     public int CellWidth => CellWidthFor(CellHeight);
@@ -76,7 +77,7 @@ internal sealed class AppSettings
         var d = new AppSettings();
         Scene = d.Scene; RandomScene = d.RandomScene; PanPercent = d.PanPercent; Dock = d.Dock; DockX = d.DockX; DockY = d.DockY; DockW = d.DockW; DockH = d.DockH; Monitors = d.Monitors; BezelGap = d.BezelGap; CellHeight = d.CellHeight; SpeedPercent = d.SpeedPercent;
         BrightnessPercent = d.BrightnessPercent; GlowPercent = d.GlowPercent; Fps = d.Fps;
-        PauseOnFullscreen = d.PauseOnFullscreen; PauseOnMaximized = d.PauseOnMaximized;
+        PauseOnFullscreen = d.PauseOnFullscreen; PauseOnMaximized = d.PauseOnMaximized; AutoUpdate = d.AutoUpdate;
     }
 
     public static int CellWidthFor(int cellHeight) => Math.Max(4, (int)Math.Round(cellHeight * 0.78));
