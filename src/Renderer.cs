@@ -26,6 +26,8 @@ internal sealed class Renderer : IDisposable
     readonly List<Target> _targets = new();
     double _time = 20.0;
     Task<VideoClip>? _clipLoad;
+    int _clipLoadSceneId = -1;
+    int _loadedClipSceneId = -1;
     long _clipRetryAt;
     double _videoTime, _clipLength = 1;
 
@@ -138,40 +140,74 @@ internal sealed class Renderer : IDisposable
     {
         if (!scene.Video)
         {
-            if (_gpu?.HasClip == true) _gpu.ReleaseClip();   // Grafikspeicher freigeben, wenn ein anderes Motiv läuft
+            if (_gpu?.HasClip == true) _gpu.ReleaseClip();
             _clipLoad = null;
+            _clipLoadSceneId = -1;
+            _loadedClipSceneId = -1;
+            _videoTime = 0;
             return;
         }
-        if (_gpu!.HasClip)
+
+        // Wichtig: Brandung und Miami Vice verwenden unterschiedliche Videodateien.
+        // Ein bereits geladener Clip darf beim Motivwechsel nicht weiterverwendet werden.
+        if (_gpu!.HasClip && _loadedClipSceneId != scene.Id)
+        {
+            _gpu.ReleaseClip();
+            _loadedClipSceneId = -1;
+            _videoTime = 0;
+            _clipRetryAt = 0;
+        }
+
+        if (_gpu.HasClip && _loadedClipSceneId == scene.Id)
         {
             _videoTime = (_videoTime + dt) % _clipLength;
             _gpu.VideoTime = _videoTime;
             return;
         }
 
-        // Video (neu) vorbereiten: einmal dekodieren, in die Grafikkarte laden, die eigene Kopie wieder freigeben.
-        // Nach einem Grafikgerät-Neustart passiert das erneut (ca. 2 s).
+        // Einen eventuell noch laufenden Ladevorgang eines anderen Motivs nicht übernehmen.
+        if (_clipLoad != null && _clipLoadSceneId != scene.Id)
+        {
+            _clipLoad = null;
+            _clipLoadSceneId = -1;
+            _clipRetryAt = 0;
+        }
+
+        // Video (neu) vorbereiten: einmal dekodieren, in die Grafikkarte laden.
         if (_clipLoad == null)
         {
             if (Environment.TickCount64 < _clipRetryAt) return;
-            _clipLoad = Task.Run(() => VideoClip.Load(VideoAsset.Path));
+            int requestedSceneId = scene.Id;
+            _clipLoadSceneId = requestedSceneId;
+            _clipLoad = Task.Run(() => VideoClip.Load(VideoAsset.PathForScene(requestedSceneId)));
         }
         if (!_clipLoad.IsCompleted) return;
         var load = _clipLoad;
+        int loadedForScene = _clipLoadSceneId;
         _clipLoad = null;
+        _clipLoadSceneId = -1;
+
+        // Falls während des Dekodierens erneut umgeschaltet wurde, Ergebnis verwerfen.
+        if (loadedForScene != scene.Id)
+        {
+            if (load.Status == TaskStatus.RanToCompletion)
+                load.Result.Frames = Array.Empty<byte[]>();
+            return;
+        }
         if (load.IsFaulted)
         {
             Log.Error("Video laden", load.Exception!.GetBaseException());
-            _clipRetryAt = Environment.TickCount64 + 60_000;   // nicht in jedem Bild erneut versuchen
+            _clipRetryAt = Environment.TickCount64 + 60_000;
             return;
         }
         var clip = load.Result;
         _gpu.UploadClip(clip);
+        _loadedClipSceneId = scene.Id;
         _clipLength = clip.Length;
         if (_videoTime >= _clipLength) _videoTime = 0;
         _gpu.VideoTime = _videoTime;
         clip.Frames = Array.Empty<byte[]>();
-        GC.Collect(2, GCCollectionMode.Aggressive, true, true);   // Dekodier-Puffer und Bilder freigeben
+        GC.Collect(2, GCCollectionMode.Aggressive, true, true);
     }
     void TakePending()
     {
@@ -227,6 +263,7 @@ internal sealed class Renderer : IDisposable
         }
         catch (Exception ex) { Log.Error("Aufräumen", ex); }
         _gpu = null;
+        _loadedClipSceneId = -1;
     }
 
     public void Dispose()

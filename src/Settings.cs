@@ -36,6 +36,8 @@ internal static class Scenes
         new(0, "Brandung",   new[] { "-=~+",  ".:~+*ox%#08@",  ".:,'", "*+o'" }, Video: true),
         //                       Wasser,        Fische/Blätter, Funkeln – komplett berechnet, ohne Video
         new(3, "Koi-Teich",  new[] { "-=+*", ".oO0@", "+*#%", "*", "-=|#O" }),
+        // Miami Vice: Himmel/Wasser, Skyline, Silhouetten und Lichtreflexe
+        new(4, "Miami Vice", new[] { "-=~+", ".:~+*ox%#08@", ".:,'", "*+o'" }, Video: true),
     };
 
     public static SceneInfo Get(int id) => All.FirstOrDefault(s => s.Id == id) ?? All[0];

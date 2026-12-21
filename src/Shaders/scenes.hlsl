@@ -611,6 +611,72 @@ void Scene(float2 p, float2 cell, out float3 col, out float glyph)
     }
 }
 #endif
+// ---------------------------------------------------------------- 4: Miami Vice – statisches Referenzbild
+// Das Referenzbild wird über dieselbe NV12-Video- und ASCII-Pipeline wie Brandung gerendert.
+#if SCENE == 4
+Texture2DArray<float>  VideoY  : register(t2);
+Texture2DArray<float2> VideoUV : register(t3);
+
+float3 MiamiNv12ToRgb(float y, float2 uv)
+{
+    y = (y - 16.0 / 255.0) * (255.0 / 219.0);
+    uv = (uv - 128.0 / 255.0) * (255.0 / 224.0);
+    return saturate(float3(y + 1.5748 * uv.y,
+                           y - 0.1873 * uv.x - 0.4681 * uv.y,
+                           y + 1.8556 * uv.x));
+}
+
+void Scene(float2 p, float2 cell, out float3 col, out float glyph)
+{
+    // Cover: Bildschirm vollständig füllen, Seitenverhältnis erhalten, Überstand mittig beschneiden.
+    float screenAspect = CanvasSize.x / CanvasSize.y;
+    float imageAspect  = VideoSize.x / max(VideoSize.y, 1.0);
+    float2 uv = float2(p.x / screenAspect, p.y);
+
+    if (screenAspect > imageAspect)
+    {
+        // Bildschirm ist breiter: oben/unten minimal beschneiden.
+        float visibleY = imageAspect / screenAspect;
+        uv.y = (uv.y - 0.5) * visibleY + 0.5;
+    }
+    else
+    {
+        // Bildschirm ist schmaler: links/rechts beschneiden.
+        float visibleX = screenAspect / imageAspect;
+        uv.x = (uv.x - 0.5) * visibleX + 0.5;
+    }
+    uv = saturate(uv);
+    // Randpixel nicht außerhalb der Textur abtasten: verhindert Farbsäume am oberen Rand.
+    float2 halfTexel = 0.5 / max(VideoSize, float2(1.0, 1.0));
+    // Miami-Clip: die obersten zwei Quellzeilen auslassen. Dadurch wird ein
+    // fehlerhafter Randstreifen nicht auf die gesamte obere Bildschirmkante gezogen.
+    uv.y = min(uv.y + 4.0 / max(VideoSize.y, 1.0), 1.0 - halfTexel.y);
+    uv = clamp(uv, halfTexel, 1.0 - halfTexel);
+
+    // Wie die bestehende Video-Pipeline zwei benachbarte Frames sicher mischen.
+    float f = VideoFrame;
+    float f0 = floor(f);
+    float blend = frac(f);
+    if (f0 >= VideoFrames) f0 = 0.0;
+    float f1 = f0 + 1.0;
+    if (f1 >= VideoFrames) f1 = 0.0;
+
+    float y0 = VideoY.SampleLevel(Lin, float3(uv, f0), 0);
+    float y1 = VideoY.SampleLevel(Lin, float3(uv, f1), 0);
+    float2 uv0 = VideoUV.SampleLevel(Lin, float3(uv, f0), 0);
+    float2 uv1 = VideoUV.SampleLevel(Lin, float3(uv, f1), 0);
+    float y = lerp(y0, y1, blend);
+    float2 chroma = lerp(uv0, uv1, blend);
+    float3 c = MiamiNv12ToRgb(y, chroma);
+
+    // Helle, satte Neonfarben; dunkle Karosserie bleibt durch Kontrast sichtbar.
+    float L = dot(c, float3(0.2126, 0.7152, 0.0722));
+    float boosted = saturate(pow(saturate(L * 1.24 + 0.025), 0.82));
+    col = c * 1.85;
+    glyph = pick(RAMP1, boosted * 1.18 + 0.04);
+}
+#endif
+
 // ---------------------------------------------------------------- Ausgabe
 
 #define CAM_PX Pad.xy   // Kamera-Verschiebung kommt von der App

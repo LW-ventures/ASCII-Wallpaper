@@ -1,0 +1,46 @@
+name: Build Windows application
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - Update
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Publish self-contained Windows x64 application
+        run: >
+          dotnet publish src/AsciiWallpaper.csproj
+          -c Release
+          -r win-x64
+          --self-contained true
+          -p:PublishSingleFile=true
+          -p:IncludeNativeLibrariesForSelfExtract=true
+          -o publish
+
+      - name: Create downloadable ZIP
+        shell: pwsh
+        run: |
+          Compress-Archive -Path "publish\*" -DestinationPath "ASCII-Wallpaper-Windows-x64.zip" -Force
+
+      - name: Upload build ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: ASCII-Wallpaper-Windows-x64
+          path: ASCII-Wallpaper-Windows-x64.zip
+          if-no-files-found: error
+          retention-days: 30

@@ -25,6 +25,7 @@
   <ItemGroup>
     <EmbeddedResource Include="Shaders\scenes.hlsl" LogicalName="scenes.hlsl" />
     <EmbeddedResource Include="..\assets\brandung.mp4" LogicalName="brandung.mp4" />
+    <EmbeddedResource Include="..\assets\miami-vice.mp4" LogicalName="miami-vice.mp4" />
   </ItemGroup>
 
   <ItemGroup>
