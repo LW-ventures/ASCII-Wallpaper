@@ -7,29 +7,30 @@ namespace AsciiWallpaper;
 /// <summary>Das mitgelieferte Strandvideo: liegt in der .exe und wird beim ersten Mal ausgepackt.</summary>
 internal static class VideoAsset
 {
-    const string Resource = "brandung.mp4";
     static readonly object Gate = new();
     static bool _started;
 
-    public static string Path
+    // Rückwärtskompatibilität: Program.cs verwendet weiterhin Path für Brandung/Standardvideo.
+    public static string Path => PathForScene(0);
+
+    // Die vorhandene Video-Infrastruktur bedient sowohl Brandung als auch das statische Miami-Bild.
+    public static string PathForScene(int sceneId)
     {
-        get
+        string resource = sceneId == 4 ? "miami-vice.mp4" : "brandung.mp4";
+        lock (Gate)
         {
-            lock (Gate)
+            string dir = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AsciiWallpaper");
+            Directory.CreateDirectory(dir);
+            string path = System.IO.Path.Combine(dir, resource);
+            using var s = Assembly.GetExecutingAssembly().GetManifestResourceStream(resource)
+                ?? throw new FileNotFoundException($"Video fehlt in der Anwendung: {resource}");
+            if (!File.Exists(path) || new FileInfo(path).Length != s.Length)
             {
-                string dir = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AsciiWallpaper");
-                Directory.CreateDirectory(dir);
-                string path = System.IO.Path.Combine(dir, Resource);
-                using var s = Assembly.GetExecutingAssembly().GetManifestResourceStream(Resource)
-                    ?? throw new FileNotFoundException("Video fehlt in der Anwendung");
-                if (!File.Exists(path) || new FileInfo(path).Length != s.Length)
-                {
-                    string tmp = path + ".tmp";
-                    using (var f = File.Create(tmp)) s.CopyTo(f);
-                    File.Move(tmp, path, true);
-                }
-                return path;
+                string tmp = path + ".tmp";
+                using (var f = File.Create(tmp)) s.CopyTo(f);
+                File.Move(tmp, path, true);
             }
+            return path;
         }
     }
 
@@ -191,7 +192,11 @@ internal sealed class VideoClip
     {
         using var r = new VideoReader(path);
         int sw = r.Width, sh = r.Height;
-        int w = sw / factor, h = sh / factor;
+        // NV12 benötigt gerade Bildabmessungen. Bei 1672x940 und Faktor 4
+        // ergab die alte Rechnung 418x235 (ungerade Höhe), wodurch die
+        // Y- und UV-Ebenen nicht mehr sauber zueinander passten.
+        int w = (sw / factor) & ~1;
+        int h = (sh / factor) & ~1;
         var raw = new byte[r.FrameBytes];
         var all = new List<byte[]>();
         double next = 0;
@@ -229,7 +234,10 @@ internal sealed class VideoClip
     /// <summary>NV12 um <paramref name="f"/> verkleinern (Mittelwert über f×f Pixel).</summary>
     static byte[] Shrink(byte[] src, int sw, int sh, int f)
     {
-        int w = sw / f, h = sh / f;
+        // NV12 verlangt gerade Breite und Höhe. Dieselben geraden Maße müssen
+        // sowohl beim Allocieren als auch beim Schreiben der Y-/UV-Ebenen gelten.
+        int w = (sw / f) & ~1;
+        int h = (sh / f) & ~1;
         var dst = new byte[w * h * 3 / 2];
         int area = f * f;
         Parallel.For(0, h, y =>
