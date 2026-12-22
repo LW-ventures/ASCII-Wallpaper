@@ -27,6 +27,7 @@ cbuffer Params : register(b0)
     float  Bloom;        // zusätzlicher Schein nur um sehr helle Stellen (0 = aus)
     float3 Pad;
     float4 Dock;         // Steg (nur Koi-Teich)
+    float4 Picture;      // Motiv aus Bildern: Lage des Grundbilds (links, oben, rechts, unten in Pixeln der Gesamtfläche)
 };
 
 Texture2D<float>  Atlas : register(t0);
@@ -674,6 +675,170 @@ void Scene(float2 p, float2 cell, out float3 col, out float glyph)
     float boosted = saturate(pow(saturate(L * 1.24 + 0.025), 0.82));
     col = c * 1.85;
     glyph = pick(RAMP1, boosted * 1.18 + 0.04);
+}
+#endif
+
+#if SCENE == 5
+// ---------------------------------------------------------------- Szene 5: Afterburner
+// Kampfjet mit Nachbrenner im Abendhimmel, darunter ein Sportwagen auf der Autobahn. Die Bilder stecken nicht
+// in der App, sondern kommen aus einer importierten .motiv-Datei (siehe Motif.cs): Grundbild (4096 x 2048,
+// Alpha: 1 Himmel, 0.5 Straße, 0.25 Auto) und Einzelteile (2048 x 1024: Jet, Jetflamme, Auspuffflammen).
+// Alles, was sich bewegt, rechnet der Shader.
+Texture2D PartsTex : register(t2);
+Texture2D BaseTex : register(t3);
+
+float Lod(float texel) { return max(log2(texel) - 0.35, 0.0); }
+
+// Jet: q in Bildpunkten des Teilebilds (1500 x 431), px = Bildpunkte je Zeichen
+void AbJet(float2 q, float px, float seed, inout float3 c, inout float sky)
+{
+    if (q.x < -300.0 || q.x > 1900.0 || q.y < -400.0 || q.y > 850.0) return;
+    float t = Time + seed * 7.3;
+    float puls = 0.90 + 0.10 * sin(t * 23.0) * sin(t * 7.1) + 0.16 * (vnoise(float2(t * 9.0, seed)) - 0.5);
+    // Flamme: Länge atmet, Rand flattert nach hinten zunehmend, Stoßwellen im Kern
+    float d = q.x - 700.0, k = saturate(d / 560.0);
+    float len = 1.0 + 0.16 * (vnoise(float2(t * 5.0, seed + 4.0)) - 0.5) * step(0.0, d);
+    float2 w = float2(q.x * 0.013 - t * 11.0, q.y * 0.030 + seed);
+    float2 f = float2(700.0 + d / len, q.y + (vnoise(w) - 0.5) * 34.0 * k + (vnoise(w * 2.3) - 0.5) * 14.0 * k);
+    float lod = Lod(px);
+    float2 T = float2(2048.0, 1024.0);
+    float glow = 0.0;
+    if (f.x > 500.0) glow = PartsTex.SampleLevel(Lin, float2(clamp(f.x, 2.0, 1490.0), clamp(f.y, 0.0, 428.0) + 450.0) / T, 6.5).a * saturate(1.0 - max(-q.y, q.y - 431.0) / 250.0);
+    c += float3(0.03, 0.13, 0.30) * glow * puls * 0.9;
+    if (q.x > 1.0 && q.x < 1498.0 && q.y > 1.0 && q.y < 429.0)
+    {
+        float4 b = PartsTex.SampleLevel(Lin, q / T, lod);
+        float heck = smoothstep(640.0, 760.0, q.x);
+        c = c * (1.0 - b.a) + b.rgb * lerp(1.0, puls + 0.08, heck);
+        sky *= 1.0 - b.a;
+    }
+    if (f.x > 560.0 && f.x < 1498.0 && f.y > 1.0 && f.y < 429.0)
+    {
+        float4 b = PartsTex.SampleLevel(Lin, float2(f.x, f.y + 450.0) / T, lod);
+        float raute = 0.5 + 0.5 * cos((f.x - 700.0) / 13.5 - 0.6 * sin(t * 3.0));
+        float3 m = lerp(1.0, float3(0.50, 0.68, 1.0), (1.0 - raute) * 0.75 * smoothstep(720.0, 800.0, f.x) * exp(-max(f.x - 760.0, 0.0) / 420.0));
+        m *= puls + 0.45 * (fbm3(float2(f.x * 0.010 - t * 9.0, f.y * 0.022)) - 0.45) * k;
+        c = c * (1.0 - b.a) + b.rgb * m;
+        sky *= 1.0 - smoothstep(0.05, 0.4, b.a);
+    }
+}
+
+// Fehlzündungen: unregelmäßige Stöße, dazwischen Ruhe
+float AbBurst(float t)
+{
+    float n = floor(t / 4.2), e = 0.0;
+    [unroll] for (int i = 0; i < 3; i++)
+    {
+        float2 r = float2(hash12(float2(n, i * 3.1 + 1.0)), hash12(float2(n, i * 5.7 + 9.0)));
+        float s = t - n * 4.2 - 0.25 - i * 1.05 - r.x * 0.5, dur = 0.30 + 0.75 * r.y;
+        e = max(e, step(0.22, frac(r.x * 7.7 + r.y * 3.3)) * smoothstep(0.0, 0.05, s) * (1.0 - smoothstep(dur * 0.45, dur, s)));
+    }
+    return e;
+}
+
+float3 AbPuff(float2 m, float2 o, float e, float cut, float lod)
+{
+    float2 d = m - o;
+    float len = 0.45 + 0.55 * e + 0.14 * (vnoise(float2(Time * 13.0, o.x)) - 0.5);
+    float far = saturate(-d.x / 200.0);
+    float2 s = o + d / max(len, 0.2);
+    float2 w = float2(m.x * 0.030 + Time * 12.0, m.y * 0.045);
+    s += (float2(vnoise(w), vnoise(w + 17.0)) - 0.5) * float2(26.0, 34.0) * (0.25 + far);
+    s.x = max(s.x, cut);
+    if (d.x < cut - o.x - 60.0 || s.x > o.x + 22.0 || s.y < 1622.0 || s.y > 1778.0) return 0.0;
+    return PartsTex.SampleLevel(Lin, (s - float2(600.0, 1600.0) + float2(1515.0, 0.0)) / float2(2048.0, 1024.0), lod).rgb
+        * (0.85 + 0.5 * vnoise(w * 0.7 + 3.0)) * smoothstep(0.0, 0.25, e) * smoothstep(cut - 6.0, cut + 16.0, s.x);
+}
+
+void Scene(float2 p, float2 cell, out float3 col, out float glyph)
+{
+    float4 J = Picture / CanvasSize.y;
+    float2 uv = (p - J.xy) / (J.zw - J.xy), m = uv * float2(4096.0, 2048.0);
+    float px = CellSize.y / CanvasSize.y / (J.w - J.y) * 2048.0;
+    float4 T = BaseTex.SampleLevel(Lin, clamp(uv, 0.0005, 0.9995), Lod(px));
+    float3 c = T.rgb;
+    float sky = smoothstep(0.70, 0.82, T.a), car = 1.0 - smoothstep(0.30, 0.42, T.a);
+    float j = hash12(cell + 0.5) - 0.5, h = saturate((0.665 - uv.y) / 0.66);
+
+    if (sky > 0.0)
+    {
+        float n = fbm(float2(m.x * 0.0011 - Time * 0.010, h * 15.0));      // feine Schleier ziehen langsam
+        c *= 1.0 - 0.22 * smoothstep(0.38, 0.72, n) * smoothstep(0.03, 0.16, h) * (1.0 - smoothstep(0.35, 0.75, h)) * sky;
+    }
+    else
+    {
+        const float fahrt = Time * 2.3;                                     // Leitlinien je Sekunde
+        float2 v = float2(m.x - 1762.0, m.y - 1358.0);                      // Fluchtpunkt der Straße
+        float a = v.y / max(-v.x, 1.0);
+        bool wand = v.x < -170.0 && a > 0.095 && a < 0.222;
+        if (m.y < 1530.0 && !wand && car < 0.5 && a < 0.110 && v.x < 0.0)   // Lichter der Stadt flimmern
+            c *= 0.80 + 0.32 * sin(Time * (1.2 + 3.0 * hash12(cell)) + 40.0 * hash12(cell + 5.0));
+        if (wand && car < 0.5)
+        {
+            float z = 1.0 / (0.0037 * (0.215 * -v.x - 12.0)), dz = z * z * 0.0037 * 0.215 * px * 0.8;
+            float lampe = pow(0.5 + 0.5 * cos(6.2832 * (z + fahrt) / 3.0), 2.0);
+            float fuge = abs(frac((z + fahrt) / 0.75) - 0.5) * 0.75;        // Plattenstöße
+            c *= lerp(1.0, 0.68 + 0.72 * lampe, saturate(1.2 - dz));
+            c *= 1.0 - 0.40 * (1.0 - smoothstep(0.0, 0.035 + dz, fuge)) * saturate(1.0 - dz * 2.5);
+        }
+        else if (car > 0.5)
+        {
+            float x = lerp(1720.0, 560.0, frac(fahrt / 3.0));               // Laternen wandern über den Lack
+            float g = exp(-pow((m.x - x - (m.y - 1550.0) * 0.4) / 150.0, 2.0));
+            float rot = step(c.g * 1.7, c.r), hell = smoothstep(0.10, 0.30, c.g);
+            c *= lerp(1.0, 0.62 + 1.25 * g, hell * (1.0 - rot));
+            c += float3(0.085, 0.060, 0.042) * g * (1.0 - hell) * smoothstep(1700.0, 1500.0, m.y);
+        }
+        else if (v.y > 14.0)
+        {
+            float z = 1.0 / (0.0037 * max(m.y - 1370.0, 6.0)), dz = z * z * 0.0037 * px;
+            float2 g = float2(v.x / v.y * 9.0, (z + fahrt) * 2.6);          // Asphalt läuft unter dem Auto durch
+            float n = vnoise(g) * 0.6 + vnoise(g * float2(2.7, 2.1) + 7.0) * 0.4;
+            c *= 1.0 + 0.75 * (n - 0.5) * saturate(1.3 - dz * 2.0) * smoothstep(14.0, 60.0, v.y);
+            float on = smoothstep(0.02 + dz * 0.5, 0.0, abs(frac(z + fahrt) - 0.5) - 0.20);
+            float y = m.y, x = y < 1433.0 ? lerp(1493.0, 1502.0, saturate((y - 1412.0) / 21.0))
+                             : y < 1453.0 ? lerp(1502.0, 1499.0, (y - 1433.0) / 20.0)
+                             : y < 1488.0 ? lerp(1499.0, 1475.0, (y - 1453.0) / 35.0) : 1475.0 - (y - 1488.0) * 1.15;
+            float b = max(px * 0.45, 2.0 + (y - 1412.0) * 0.07), cover = min(1.0, (2.5 + (y - 1412.0) * 0.07) / b);
+            if (y > 1412.0 && y < 1560.0) c = lerp(c, float3(0.86, 0.96, 0.98), on * cover * smoothstep(1420.0, 1445.0, y) * smoothstep(b * 1.25, b * 0.75, abs(m.x - x)));
+            if (y > 1800.0) c = lerp(c, float3(0.50, 0.46, 0.52), on * smoothstep(15.0, 9.0, abs(m.x - (1617.0 - (y - 1839.0) * 0.397))) * smoothstep(1800.0, 1850.0, y));
+        }
+        // Auspuffflammen und ihr Schein auf der Straße
+        if (m.x > 540.0 && m.x < 1140.0 && m.y > 1590.0)
+        {
+            float e = AbBurst(Time), l = Lod(px);
+            if (e > 0.0)
+            {
+                float3 f = max(AbPuff(m, float2(906.0, 1668.0), e, 640.0, l), AbPuff(m, float2(1012.0, 1672.0), e, 912.0, l));
+                c = c * (1.0 - saturate(f.b)) + f * 1.10;
+                if (m.y > 1780.0 && m.y < 1978.0 && m.x > 602.0 && m.x < 1128.0)
+                    c += PartsTex.SampleLevel(Lin, (m - float2(600.0, 1600.0) + float2(1515.0, 0.0)) / float2(2048.0, 1024.0), l).rgb * e * (0.8 + 0.4 * vnoise(float2(Time * 14.0, 2.0)));
+                float2 r = (m - float2(900.0, 1700.0)) / float2(170.0, 110.0);
+                c += float3(0.01, 0.07, 0.13) * e * exp(-dot(r, r));
+            }
+        }
+    }
+
+    // Jets: groß links, klein in der Ferne rechts; beide schweben leicht
+    float2 q = (m - float2(1040.0, 560.0 + 6.0 * sin(Time * 0.7) + 2.0 * sin(Time * 1.9))) / 1.14667 + float2(750.0, 215.5);
+    AbJet(q, px / 1.14667, 0.0, c, sky);
+    q = mul(rot(0.0698), m - float2(3120.0, 640.0 + 5.0 * sin(Time * 0.55 + 2.0))) / 0.53333 + float2(750.0, 215.5);
+    AbJet(q, px / 0.53333, 1.0, c, sky);
+
+    float v1 = max(c.r, max(c.g, c.b)), L = dot(c, float3(0.2126, 0.7152, 0.0722)) * 0.6 + v1 * 0.4;
+    float r0 = hash12(cell * 1.7);
+    float star = step(0.9965, hash12(cell + 11.0)) * smoothstep(0.45, 0.85, h) * (0.35 + 0.65 * r0) * (0.75 + 0.25 * sin(Time * (0.6 + r0) + r0 * 50.0));
+    if (star > 0.05 && L < 0.2 && sky > 0.9) { col = float3(0.75, 0.85, 1.0) * star; glyph = pick(RAMP2, star * 0.8); return; }
+    if (sky > 0.5)
+    {
+        float s = v1 * 1.35 + j * 0.14;                                     // weiche Übergänge statt Stufen
+        if (s < 0.03) { col = c * 0.8; glyph = 0.0; return; }
+        glyph = pick(RAMP0, s); col = c * 1.75 + c / max(v1, 1e-3) * 0.03; return;
+    }
+    c *= 1.0 + 0.45 * saturate(1.0 - L * 2.5);
+    if (L < 0.012) { col = c; glyph = 0.0; return; }
+    glyph = pick(RAMP1, pow(saturate(L * 1.05), 0.74) + 0.02 + j * (0.05 + 0.10 * saturate(1.0 - L * 4.0)));
+    col = c * 1.75 + 0.004;
 }
 #endif
 

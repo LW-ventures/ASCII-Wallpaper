@@ -16,7 +16,9 @@ internal static class Program
         if (args.Length > 1 && args[0] == "--analyze-video") return AnalyzeVideo(args[1], args.Contains("--diff-only"));
         if (args.Length > 1 && args[0] == "--write-icon") { AppIcon.WriteIco(args[1]); return 0; }
         if (args.Length > 1 && args[0] == "--icon-sheet") { AppIcon.Sheet(args[1]); return 0; }
+        if (args.Length > 3 && args[0] == "--atlas") return AtlasSheet(args[1], int.Parse(args[2]), args[3..]);
         if (args.Length > 1 && args[0] == "--settings-shot") return SettingsShot(args[1]);
+        if (args.Length > 1 && args[0] == "--import-motif") return ImportMotif(args[1]);
         if (args.Length > 1 && args[0] == "--mem-test") return MemTest(args[1]);
         if (args.Length > 1 && args[0] == "--settings-shot-web") return SettingsShotWeb(args[1], args.Length > 2 ? args[2] : "terminal", args.Length > 3 ? args[3] : null);
 
@@ -49,6 +51,29 @@ internal static class Program
         return 0;
     }
 
+    /// <summary>Zeichensatz eines Motivs als Bild, je Zeichengröße eine Zeile: --atlas out.png 5 8 13 (Motiv, dann Größen)</summary>
+    static int AtlasSheet(string path, int scene, string[] sizes)
+    {
+        string ramp = Scenes.BuiltIn.Concat(Scenes.Importable).First(x => x.Id == scene).Atlas;
+        var rows = sizes.Select(s => int.Parse(s)).Select(ch => (H: ch, Data: Gpu.BuildAtlas(ramp, AppSettings.CellWidthFor(ch), ch, out int w), W: w)).ToArray();
+        using var bmp = new Bitmap(rows.Max(r => r.W), rows.Sum(r => r.H));
+        int top = 0;
+        foreach (var r in rows)
+        {
+            for (int y = 0; y < r.H; y++) for (int x = 0; x < r.W; x++) { int v = r.Data[y * r.W + x]; bmp.SetPixel(x, top + y, Color.FromArgb(v, v, v)); }
+            top += r.H;
+        }
+        bmp.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+        return 0;
+    }
+
+    /// <summary>Motiv ohne Fenster importieren (für Tests); 1 = abgelehnt, Grund steht im Log.</summary>
+    static int ImportMotif(string path)
+    {
+        try { Motif.Import(path); return 0; }
+        catch (MotifException ex) { Log.Error("Motiv importieren", ex); return 1; }
+    }
+
     /// <summary>Zeichnet das Einstellungsfenster in eine PNG-Datei (zum Prüfen des Aussehens, ändert nichts).</summary>
     static int SettingsShot(string path)
     {
@@ -75,7 +100,7 @@ internal static class Program
         Application.SetColorMode(SystemColorMode.Dark);
         using var icon = new Icon(SystemIcons.Application, 32, 32);
         var s = new AppSettings { Look = look, BezelGap = 85 };
-        using var form = new WebSettingsForm(s, icon, () => { }, () => { }, () => { }, "aktuell, geprüft 12:00", true);
+        using var form = new WebSettingsForm(s, icon, () => { }, () => { }, () => { }, _ => { }, (_, _) => { }, "aktuell, geprüft 12:00", true);
         form.StartPosition = FormStartPosition.Manual;
         form.Location = new Point(40, 40);
         form.ShowInTaskbar = false;
@@ -194,6 +219,7 @@ internal static class Program
     /// <summary>
     /// Rendert Einzelbilder als PNG, ohne den Desktop anzufassen:
     /// --snapshot out.png [--scene 0] [--time 10] [--size 5120x1440] [--cell 12] [--glow 1] [--frames 1] [--step 0.5]
+    /// [--motiv datei.motiv] [--canvas 3840x1080] [--offset 1920,0]   (Ausschnitt einer Fläche über mehrere Bildschirme)
     /// </summary>
     static int Snapshot(string[] args)
     {
@@ -220,9 +246,14 @@ internal static class Program
         try
         {
             using var gpu = new Gpu();
-            var spec = new TargetSpec(IntPtr.Zero, "snapshot", new Rectangle(0, 0, w, h), Vector2.Zero, new Vector2(w, h), 0f);
+            string[] canvas = Arg("--canvas", $"{w}x{h}").Split('x'), offset = Arg("--offset", "0,0").Split(',');
+            var spec = new TargetSpec(IntPtr.Zero, "snapshot", new Rectangle(0, 0, w, h),
+                new Vector2(float.Parse(offset[0], inv), float.Parse(offset[1], inv)), new Vector2(float.Parse(canvas[0], inv), float.Parse(canvas[1], inv)), 0f);
             using var target = gpu.CreateOffscreenTarget(spec);
-            var info = Scenes.Get(scene);
+            string motif = Arg("--motiv", "");
+            var info = motif.Length > 0 ? Scenes.Importable.First(x => x.Id == scene) : Scenes.Get(scene);
+            if (motif.Length > 0) gpu.UploadMotif(Motif.Load(motif));
+            else if (info.Imported) gpu.UploadMotif(Motif.Load(info.Id));
             gpu.VideoShore = float.Parse(Arg("--shore", gpu.VideoShore.ToString(inv)), inv);
             gpu.VideoMag = float.Parse(Arg("--mag", gpu.VideoMag.ToString(inv)), inv);
             gpu.Bloom = float.Parse(Arg("--bloom", gpu.Bloom.ToString(inv)), inv);

@@ -139,3 +139,26 @@ internal static class PhysicalLayout
         return (mid - a) / sa - (mid - b) / sb;
     }
 }
+
+/// <summary>
+/// Legt das Grundbild eines Motivs auf die Gesamtfläche. Es ist doppelt so breit wie hoch, also zwei Quadrate
+/// nebeneinander: links Jet, darunter Straße und Auto, rechts der zweite Jet in der Ferne.
+/// </summary>
+internal static class PictureLayout
+{
+    const float Top = 0.0185f;    // so viel fehlt oben normalerweise (nur dunkler Himmel)
+    const float Middle = 0.30f;   // Höhe der Jets im Quadrat; bei sehr flachen Flächen bleibt diese Zeile in der Mitte
+
+    /// <returns>links, oben, rechts, unten in Pixeln der Gesamtfläche; das Bild deckt sie immer ganz ab.</returns>
+    public static Vector4 Rect(Vector2 canvas, Vector2 screen)
+    {
+        float w = canvas.X, h = canvas.Y, aspect = w / h;
+        bool several = w > screen.X * 1.01f || h > screen.Y * 1.01f;   // Fläche geht über mehrere Bildschirme
+        bool wide = aspect >= (several ? 1.5f : 2.6f);                 // breit genug für beide Quadrate
+        float side = wide ? Math.Max(w / 2, h) : Math.Max(w, h);
+        float x = wide ? 0 : (w - side) * 0.27f;                       // im Hochformat bleibt die Nase des Jets drauf
+        float shown = h / side;
+        float top = Math.Min(Math.Max(Top, Middle - shown / 2), 1 - shown);
+        return new Vector4(x, -top * side, x + 2 * side, (1 - top) * side);
+    }
+}

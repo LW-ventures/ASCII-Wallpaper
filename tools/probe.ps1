@@ -1,0 +1,76 @@
+# Probelauf der fertigen .exe: Shader übersetzen, ein Motiv importieren, Einstellungsfenster zeichnen.
+# Das Motiv besteht nur aus Platzhalter-Flächen; echte Motiv-Dateien gehören nicht ins Repo.
+param([Parameter(Mandatory)][string]$Exe, [string]$Out = 'probe')
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Drawing, System.IO.Compression, System.IO.Compression.FileSystem
+$Exe = (Resolve-Path $Exe).Path
+New-Item -ItemType Directory -Force $Out | Out-Null
+$Out = (Resolve-Path $Out).Path
+$tmp = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid()); New-Item -ItemType Directory $tmp | Out-Null
+
+function Fill($g, $a, $r, $gr, $b, $x, $y, $w, $h) {
+    $br = [Drawing.SolidBrush]::new([Drawing.Color]::FromArgb($a, $r, $gr, $b)); $g.FillRectangle($br, $x, $y, $w, $h); $br.Dispose()
+}
+function Bild($w, $h, $file, [scriptblock]$draw) {
+    $bmp = [Drawing.Bitmap]::new($w, $h, [Drawing.Imaging.PixelFormat]::Format32bppArgb)
+    $g = [Drawing.Graphics]::FromImage($bmp); $g.CompositingMode = 'SourceCopy'
+    & $draw $g
+    $g.Dispose(); $bmp.Save((Join-Path $tmp $file)); $bmp.Dispose()
+}
+Bild 4096 2048 'grund.png' {
+    param($g)
+    for ($y = 0; $y -lt 1362; $y += 8) { $k = $y / 1362; Fill $g 255 ([int](200 * $k)) ([int](40 + 50 * $k)) ([int](110 - 50 * $k)) 0 $y 4096 8 }
+    Fill $g 128 60 60 70 0 1362 4096 686          # Straße
+    Fill $g 64 40 40 50 800 1520 650 280          # Auto
+}
+Bild 2048 1024 'teile.png' {
+    param($g)
+    Fill $g 255 10 12 14 100 150 650 130          # Jet
+    Fill $g 200 150 180 200 700 610 500 110       # Jetflamme (Farbe schon mit Alpha verrechnet)
+    Fill $g 200 20 140 200 1600 30 230 110        # Auspuffflammen
+}
+Bild 1280 360 'vorschau.png' { param($g) Fill $g 255 30 60 120 0 0 1280 360; Fill $g 255 200 220 255 300 160 260 50 }
+$v = [Drawing.Image]::FromFile((Join-Path $tmp 'vorschau.png')); $v.Save((Join-Path $tmp 'vorschau.jpg'), [Drawing.Imaging.ImageFormat]::Jpeg); $v.Dispose()
+'{"format":1,"szene":5}' | Set-Content (Join-Path $tmp 'motiv.json') -Encoding utf8NoBOM
+$motiv = Join-Path $Out 'platzhalter.motiv'
+$zip = [IO.Compression.ZipFile]::Open($motiv, 'Create')
+foreach ($f in 'motiv.json', 'grund.png', 'teile.png', 'vorschau.jpg') { [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, (Join-Path $tmp $f), $f) }
+$zip.Dispose()
+
+if (Test-Path (Join-Path $env:LOCALAPPDATA 'AsciiWallpaper\Motive\5.motiv')) { throw 'Hier ist schon ein Motiv importiert, der Probelauf würde es ersetzen.' }
+$script:bad = 0
+function Run($name, $want, [string[]]$a) {
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    $p = Start-Process $Exe -ArgumentList ($a | ForEach-Object { '"' + $_ + '"' }) -PassThru
+    if (-not $p.WaitForExit(120000)) { $p.Kill(); $code = 'hängt' } else { $code = $p.ExitCode }
+    $ok = $code -eq $want
+    if (-not $ok) { $script:bad++ }
+    '{0}  {1} (Code {2}, {3:F1} s)' -f ($(if ($ok) { 'ok    ' } else { 'FEHLER' })), $name, $code, $sw.Elapsed.TotalSeconds
+    Get-ChildItem $Out -Filter '*.error.txt' | ForEach-Object { Get-Content $_; Remove-Item $_ }
+}
+
+Run 'Zeichensatz' 0 '--atlas', "$Out\zeichen.png", '5', '5', '6', '8', '9', '10', '13', '16', '21'
+Run 'Koi-Teich' 0 '--snapshot', "$Out\koi.png", '--scene', '3', '--size', '1280x720'
+Run 'Afterburner, ein Bildschirm' 0 '--snapshot', "$Out\einzeln.png", '--scene', '5', '--motiv', $motiv, '--size', '1920x1080', '--cell', '8', '--time', '2.2'
+Run 'Afterburner, übereinander' 0 '--snapshot', "$Out\ueber.png", '--scene', '5', '--motiv', $motiv, '--size', '1920x1834', '--cell', '8', '--time', '2.2'
+Run 'Afterburner, nebeneinander rechts' 0 '--snapshot', "$Out\rechts.png", '--scene', '5', '--motiv', $motiv, '--size', '1920x1080', '--canvas', '3840x1080', '--offset', '1920,0', '--cell', '8', '--time', '2.2'
+Run 'Fenster ohne Motiv' 0 '--settings-shot-web', "$Out\fenster-ohne.png"
+Set-Content (Join-Path $tmp 'kaputt.motiv') 'das ist kein Motiv'
+Run 'kaputte Datei wird abgelehnt' 1 '--import-motif', (Join-Path $tmp 'kaputt.motiv')
+Run 'Import' 0 '--import-motif', $motiv
+Run 'Afterburner nach dem Import' 0 '--snapshot', "$Out\importiert.png", '--scene', '5', '--size', '1920x1080', '--cell', '8', '--time', '2.2'
+Run 'Fenster mit Motiv' 0 '--settings-shot-web', "$Out\fenster-terminal.png"
+Run 'Fenster mit Motiv (Windows-Look)' 0 '--settings-shot-web', "$Out\fenster-windows.png", 'windows'
+Run 'altes Fenster' 0 '--settings-shot', "$Out\fenster-alt.png"
+# Nicht über die Prüfsumme: Windows zeichnet einzelne Zeichen nicht bei jedem Start auf den Bildpunkt gleich
+$a = [Drawing.Bitmap]::new("$Out\einzeln.png"); $b = [Drawing.Bitmap]::new("$Out\importiert.png"); $anders = 0
+for ($y = 1; $y -lt $a.Height; $y += 5) { for ($x = 1; $x -lt $a.Width; $x += 7) {
+    $p = $a.GetPixel($x, $y); $q = $b.GetPixel($x, $y)
+    if ([Math]::Max([Math]::Max([Math]::Abs($p.R - $q.R), [Math]::Abs($p.G - $q.G)), [Math]::Abs($p.B - $q.B)) -gt 24) { $anders++ }
+} }
+$a.Dispose(); $b.Dispose()
+if ($anders) { $script:bad++; "FEHLER  importiertes Motiv sieht anders aus als die Datei ($anders Punkte)" } else { 'ok      importiertes Motiv sieht aus wie die Datei' }
+Remove-Item (Join-Path $env:LOCALAPPDATA 'AsciiWallpaper\Motive\5.motiv') -ErrorAction SilentlyContinue
+$log = Join-Path $env:LOCALAPPDATA 'AsciiWallpaper\AsciiWallpaper.log'
+if (Test-Path $log) { '--- Log'; Get-Content $log }
+if ($script:bad) { throw "$script:bad Prüfungen fehlgeschlagen" }

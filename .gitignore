@@ -5,5 +5,7 @@ dist*/
 test/
 *.log
 settings.json
+# importierte Motive: die Bilder gehören nicht ins öffentliche Repo
+*.motiv
 Release/
 Alte-Versionen/

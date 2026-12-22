@@ -43,6 +43,7 @@ section { scroll-margin-top: 12px; }
 .prev { background-size: cover; background-position: 30% 50%; }
 .btns { display: flex; flex-wrap: wrap; }
 .btn { all: unset; cursor: pointer; white-space: nowrap; }
+body[data-look] .btns.mb { margin: 12px 0 14px; }
 .btn:active { transform: translateY(1px); }
 @media (prefers-reduced-motion: reduce) { main { scroll-behavior: auto; } * { transition: none !important; } }
 
@@ -344,6 +345,10 @@ function build() {
   const sc = el('div', 'opts'); sc.dataset.scenes = '';
   info.append(sc); pw.append(prev, info); s.append(pw);
   R.prev = prev; R.scenes = sc;
+  const mb = el('div', 'btns mb'), imp = el('button', 'btn', 'Motiv importieren …');
+  imp.type = 'button'; imp.onclick = () => send({ t: 'import' });
+  R.remove = el('button', 'btn'); R.remove.type = 'button'; R.remove.onclick = () => send({ t: 'remove', id: S.scene });
+  mb.append(imp, R.remove); s.append(mb);
   R.random = check('random'); s.append(R.random);
   R.pool = el('div', 'pool'); const pin = el('div', 'pool-in'); R.pool.append(pin); s.append(R.pool);
   pin.append(el('p', 'hint', 'Aus diesen Motiven wird beim Start gewählt:'));
@@ -432,6 +437,7 @@ function showScene(id) {
   $('.pinfo .t').textContent = x.name;
   $('.pinfo .s').textContent = S.random ? 'Wechselt bei jedem Start' : 'Läuft jetzt auf dem Desktop';
   R.scenes.querySelectorAll('button').forEach(b => b.classList.toggle('on', +b.dataset.v === x.id));
+  R.remove.style.display = x.imported ? '' : 'none'; R.remove.textContent = x.name + ' entfernen';
   const koi = x.id === 3;
   R.koiHint.textContent = koi ? 'Diese Einstellungen gelten nur für den Koi-Teich.' : 'Wirkt nur beim Koi-Teich. Gerade läuft ' + x.name + '.';
   R.koiBox.classList.toggle('dimmed', !koi);

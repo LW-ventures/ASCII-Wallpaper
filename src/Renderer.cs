@@ -30,6 +30,8 @@ internal sealed class Renderer : IDisposable
     int _loadedClipSceneId = -1;
     long _clipRetryAt;
     double _videoTime, _clipLength = 1;
+    (int Scene, int Version) _motif = (-1, 0);   // welche importierten Bilder gerade auf der Grafikkarte liegen
+    long _motifRetryAt;
 
     public Renderer(SynchronizationContext ui)
     {
@@ -99,6 +101,7 @@ internal sealed class Renderer : IDisposable
                     if (_time > 20000) _time -= 20000;   // Genauigkeit im Shader erhalten
 
                     var scene = Scenes.Get(_scene);
+                    if (!UpdateMotif(scene)) scene = Scenes.All[0];
                     int cw = _cellW, ch = _cellH;
                     UpdateVideo(scene, dt * _speed);
                     foreach (var t in _targets)
@@ -134,6 +137,33 @@ internal sealed class Renderer : IDisposable
 
         DestroyGpu();
         Native.timeEndPeriod(1);
+    }
+
+    /// <summary>Bilder eines importierten Motivs laden oder wieder freigeben. false = Motiv kann nicht gezeigt werden.</summary>
+    bool UpdateMotif(SceneInfo scene)
+    {
+        if (!scene.Imported)
+        {
+            if (_motif.Scene >= 0) { _gpu!.ReleaseMotif(); _motif = (-1, 0); }
+            return true;
+        }
+        int version = Motif.Version;
+        if (_motif == (scene.Id, version)) return true;
+        if (Environment.TickCount64 < _motifRetryAt) return false;
+        try
+        {
+            _gpu!.UploadMotif(Motif.Load(scene.Id));
+            _motif = (scene.Id, version);
+            _motifRetryAt = 0;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or MotifException)
+        {
+            Log.Error($"Motiv {scene.Name} laden", ex);
+            _motifRetryAt = Environment.TickCount64 + 60_000;
+            return false;
+        }
+        Memory.Trim();
+        return true;
     }
 
     void UpdateVideo(SceneInfo scene, double dt)
@@ -264,6 +294,7 @@ internal sealed class Renderer : IDisposable
         catch (Exception ex) { Log.Error("Aufräumen", ex); }
         _gpu = null;
         _loadedClipSceneId = -1;
+        _motif = (-1, 0);
     }
 
     public void Dispose()

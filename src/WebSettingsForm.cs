@@ -20,9 +20,12 @@ internal interface ISettingsWindow
 internal sealed class WebSettingsForm : Form, ISettingsWindow
 {
     const string Host = "https://app.local/";
+    const string MotifImg = "motiv/";     // Vorschaubilder importierter Motive: motiv/5.jpg
 
     readonly AppSettings _s;
     readonly Action _changed, _layoutChanged, _checkUpdate;
+    readonly Action<IWin32Window?> _importMotif;
+    readonly Action<IWin32Window?, int> _removeMotif;
     readonly WebView2 _web = new() { Dock = DockStyle.Fill };
     readonly TaskCompletionSource _ready = new();
     string _update = "", _monitors = "";
@@ -38,12 +41,15 @@ internal sealed class WebSettingsForm : Form, ISettingsWindow
         }
     }
 
-    public WebSettingsForm(AppSettings s, Icon icon, Action changed, Action layoutChanged, Action checkUpdate, string updateText, bool updateOk)
+    public WebSettingsForm(AppSettings s, Icon icon, Action changed, Action layoutChanged, Action checkUpdate,
+        Action<IWin32Window?> importMotif, Action<IWin32Window?, int> removeMotif, string updateText, bool updateOk)
     {
         _s = s;
         _changed = changed;
         _layoutChanged = layoutChanged;
         _checkUpdate = checkUpdate;
+        _importMotif = importMotif;
+        _removeMotif = removeMotif;
         _update = updateText;
         _updateOk = updateOk;
         _monitors = ScreenLayout.Describe();
@@ -96,7 +102,9 @@ internal sealed class WebSettingsForm : Form, ISettingsWindow
     static CoreWebView2WebResourceResponse Serve(CoreWebView2Environment env, string uri)
     {
         string path = Uri.UnescapeDataString(new Uri(uri).AbsolutePath.TrimStart('/'));
-        var stream = typeof(WebSettingsForm).Assembly.GetManifestResourceStream("ui/" + path);
+        Stream? stream = path.StartsWith(MotifImg) && int.TryParse(path[MotifImg.Length..].Replace(".jpg", ""), out int id)
+            ? Motif.Preview(id) is { } jpg ? new MemoryStream(jpg) : null
+            : typeof(WebSettingsForm).Assembly.GetManifestResourceStream("ui/" + path);
         if (stream == null) return env.CreateWebResourceResponse(null, 404, "Not Found", "");
         string type = Path.GetExtension(path) switch
         {
@@ -122,6 +130,9 @@ internal sealed class WebSettingsForm : Form, ISettingsWindow
                 case "set": Set(m.GetProperty("k").GetString() ?? "", m.GetProperty("v")); break;
                 case "reset": BeginInvoke(ResetAll); break;
                 case "update": SetUpdateStatus("suche …", false); _checkUpdate(); break;
+                // Dialoge erst nach dieser Nachricht öffnen, sonst blockiert die Seite
+                case "import": BeginInvoke(() => _importMotif(this)); break;
+                case "remove": int id = m.GetProperty("id").GetInt32(); BeginInvoke(() => _removeMotif(this, id)); break;
                 case "close": Close(); break;
             }
         }
@@ -227,8 +238,11 @@ internal sealed class WebSettingsForm : Form, ISettingsWindow
         {
             id = x.Id,
             name = x.Name,
-            img = Host + "img/" + (x.Id switch { 3 => "koi", 4 => "miami", _ => "brandung" }) + ".jpg",
-            pos = x.Id == 3 ? "75% 50%" : "",
+            img = x.Imported
+                ? $"{Host}{MotifImg}{x.Id}.jpg?v={Motif.Version}"
+                : Host + "img/" + (x.Id switch { 3 => "koi", 4 => "miami", _ => "brandung" }) + ".jpg",
+            imported = x.Imported,
+            pos = x.Id == 3 ? "75% 50%" : x.Imported ? "12% 50%" : "",
         });
         Post(new
         {

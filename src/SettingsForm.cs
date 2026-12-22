@@ -50,8 +50,6 @@ internal sealed class SettingsForm : Form, ISettingsWindow
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
         Padding = new Padding(22, 18, 22, 18);
 
-        foreach (var sc in Scenes.All) _scene.Items.Add(sc.Name);
-        _scene.Items.Add("Zufällig bei jedem Start");
         _mode.Items.AddRange(new object[] { "Über alle Bildschirme spannen", "Jeder Bildschirm ein eigenes Bild", "Nur Hauptbildschirm" });
         foreach (int f in FpsValues) _fps.Items.Add($"{f} Bilder pro Sekunde");
 
@@ -193,6 +191,12 @@ internal sealed class SettingsForm : Form, ISettingsWindow
     public void SyncFromSettings()
     {
         _loading = true;
+        if (_scene.Items.Count != Scenes.All.Length + 1)      // auch nach einem Import oder Entfernen
+        {
+            _scene.Items.Clear();
+            foreach (var sc in Scenes.All) _scene.Items.Add(sc.Name);
+            _scene.Items.Add("Zufällig bei jedem Start");
+        }
         _scene.SelectedIndex = _s.RandomScene ? Scenes.All.Length : Math.Max(0, Array.FindIndex(Scenes.All, x => x.Id == _s.Scene));
         _pan.Value = Math.Clamp(_s.PanPercent, _pan.Minimum, _pan.Maximum);
         _dock.Checked = _s.Dock;

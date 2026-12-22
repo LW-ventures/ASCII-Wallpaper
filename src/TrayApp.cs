@@ -207,13 +207,62 @@ internal sealed class TrayApp : ApplicationContext
         _rebuild.Stop(); _rebuild.Start();   // kurz warten, damit ein gezogener Regler nicht bei jedem Schritt neu aufbaut
     }
 
+    /// <summary>Eine .motiv-Datei auswählen, übernehmen und gleich anzeigen.</summary>
+    void ImportMotif(IWin32Window? owner)
+    {
+        using var dlg = new OpenFileDialog
+        {
+            Title = "Motiv importieren",
+            Filter = $"Motiv (*{Motif.Extension})|*{Motif.Extension}",
+        };
+        if (dlg.ShowDialog(owner) != DialogResult.OK) return;
+        try
+        {
+            var scene = Motif.Import(dlg.FileName);
+            _s.Scene = scene.Id;
+            _s.RandomScene = false;
+            ScenesChanged();
+        }
+        catch (MotifException ex)
+        {
+            Log.Error("Motiv importieren", ex);
+            MessageBox.Show(owner, ex.Message, "Motiv importieren", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    void RemoveMotif(IWin32Window? owner, int id)
+    {
+        var scene = Scenes.All.FirstOrDefault(x => x.Id == id && x.Imported);
+        if (scene == null) return;
+        var answer = MessageBox.Show(owner, $"{scene.Name} von diesem PC entfernen?\n\nMit der Motiv-Datei kannst du es jederzeit wieder importieren.",
+            "Motiv entfernen", MessageBoxButtons.OKCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
+        if (answer != DialogResult.OK) return;
+        try { Motif.Remove(id); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Error("Motiv entfernen", ex);
+            MessageBox.Show(owner, "Das Motiv konnte nicht entfernt werden.", "Motiv entfernen", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        if (_s.Scene == id) _s.Scene = Scenes.All[0].Id;
+        _s.RandomExclude = _s.RandomExclude.Where(x => x != id).ToArray();
+        if (_s.RandomExclude.Length >= Scenes.All.Length) _s.RandomExclude = Array.Empty<int>();
+        ScenesChanged();
+    }
+
+    void ScenesChanged()
+    {
+        FillScenes(_tray.ContextMenuStrip!);
+        SettingsChanged();
+    }
+
     void ShowSettings()
     {
         if (_exiting) return;
         if (_form == null || _form.IsDisposed)
         {
             _form = WebSettingsForm.Available
-                ? new WebSettingsForm(_s, _icon, SettingsChanged, LayoutChanged, () => _ = CheckForUpdate(manual: true), _updText, _updOk)
+                ? new WebSettingsForm(_s, _icon, SettingsChanged, LayoutChanged, () => _ = CheckForUpdate(manual: true), ImportMotif, RemoveMotif, _updText, _updOk)
                 : new SettingsForm(_s, _icon, SettingsChanged, LayoutChanged);
             _form.FormClosed += (_, _) => { _form = null; _sync.BeginInvoke(async () => { await Task.Delay(3000); Memory.Trim(); }); };
         }
@@ -230,14 +279,8 @@ internal sealed class TrayApp : ApplicationContext
         m.ForeColor = Color.FromArgb(230, 232, 230);
         m.Items.Add(new ToolStripMenuItem("ASCII-Hintergrund") { Enabled = false });
         m.Items.Add(new ToolStripSeparator());
-        foreach (var sc in Scenes.All)
-        {
-            var it = new ToolStripMenuItem(sc.Name);
-            int id = sc.Id;
-            it.Click += (_, _) => { _s.Scene = id; _s.RandomScene = false; SettingsChanged(); };
-            _sceneItems.Add(it);
-            m.Items.Add(it);
-        }
+        FillScenes(m);
+        m.Items.Add("Motiv importieren …", null, (_, _) => ImportMotif(null));
         m.Items.Add(new ToolStripSeparator());
         _pauseItem.Click += (_, _) => { _userPaused = !_userPaused; UpdateMenu(); Watch(); };
         m.Items.Add(_pauseItem);
@@ -248,6 +291,21 @@ internal sealed class TrayApp : ApplicationContext
         m.Opening += (_, _) => UpdateMenu();
         UpdateMenu();
         return m;
+    }
+
+    /// <summary>Motive ins Menü setzen (nach den beiden ersten Zeilen); nach einem Import noch einmal.</summary>
+    void FillScenes(ContextMenuStrip m)
+    {
+        foreach (var old in _sceneItems) { m.Items.Remove(old); old.Dispose(); }
+        _sceneItems.Clear();
+        foreach (var sc in Scenes.All)
+        {
+            var it = new ToolStripMenuItem(sc.Name);
+            int id = sc.Id;
+            it.Click += (_, _) => { _s.Scene = id; _s.RandomScene = false; SettingsChanged(); };
+            m.Items.Insert(2 + _sceneItems.Count, it);
+            _sceneItems.Add(it);
+        }
     }
 
     void UpdateMenu()

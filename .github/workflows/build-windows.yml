@@ -32,6 +32,19 @@ jobs:
           -p:IncludeNativeLibrariesForSelfExtract=true
           -o publish
 
+      - name: Probelauf (Shader, Motiv-Import, Einstellungsfenster)
+        shell: pwsh
+        run: tools/probe.ps1 -Exe publish/AsciiWallpaper.exe -Out probe
+
+      - name: Upload Probebilder
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Probebilder
+          path: probe
+          if-no-files-found: warn
+          retention-days: 7
+
       - name: Create downloadable ZIP
         shell: pwsh
         run: |
