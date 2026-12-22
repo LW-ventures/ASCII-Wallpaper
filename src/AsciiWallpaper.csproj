@@ -13,7 +13,7 @@
     <RootNamespace>AsciiWallpaper</RootNamespace>
     <Product>ASCII-Hintergrund</Product>
     <AssemblyTitle>ASCII-Hintergrund</AssemblyTitle>
-    <Version>1.4.0</Version>
+    <Version>1.4.1</Version>
     <SatelliteResourceLanguages>de</SatelliteResourceLanguages>
     <NoWarn>$(NoWarn);WFO5001;WFO5002;CA1416</NoWarn>
   </PropertyGroup>

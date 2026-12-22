@@ -69,8 +69,8 @@ internal sealed class Gpu : IDisposable
     readonly IDXGIFactory2 _factory;
     readonly ID3D11Buffer _cb;
     readonly ID3D11VertexShader _vs;
-    readonly ID3D11PixelShader?[] _psScene = new ID3D11PixelShader?[8];
-    readonly ID3D11PixelShader?[] _psGlyph = new ID3D11PixelShader?[8];
+    // je Motiv und Durchgang; mit Quelltext, weil ein neu importiertes Motiv unter derselben Nummer anders aussehen kann
+    readonly Dictionary<(int Scene, string Entry), (string Key, ID3D11PixelShader Shader)> _shaders = new();
     readonly ID3D11SamplerState _linear;
 
     // je Zeichengröße einer: Bildschirme mit anderer Pixeldichte brauchen gleichzeitig einen eigenen
@@ -111,9 +111,12 @@ internal sealed class Gpu : IDisposable
         return r.ReadToEnd();
     }
 
+    const string CodeMark = "//@MOTIV@";
+
     static byte[] Compile(string entry, string profile, SceneInfo? scene)
     {
-        string src = (scene == null ? "#define SCENE 99\n" : $"#define SCENE {scene.Id}\n#define HAS_SCENE 1\n{scene.Defines}") + Source;
+        string src = (scene == null ? "#define SCENE 99\n" : $"#define SCENE {scene.Id}\n#define HAS_SCENE 1\n{scene.Defines}")
+            + (scene?.Code == null ? Source : Source.Replace(CodeMark, scene.Code));
         Result hr = Compiler.Compile(src, entry, "scenes.hlsl", profile, out Blob? blob, out Blob? err);
         if (hr.Failure || blob == null)
             throw new InvalidOperationException($"Shader {entry} (Szene {scene?.Name}): {err?.AsString() ?? hr.ToString()}");
@@ -123,14 +126,32 @@ internal sealed class Gpu : IDisposable
         return bytes;
     }
 
-    ID3D11PixelShader GlyphShader(SceneInfo scene)
+    ID3D11PixelShader Shader(SceneInfo scene, string entry)
     {
-        return _psGlyph[scene.Id] ??= Device.CreatePixelShader(Compile("PSGlyph", "ps_4_0", scene));
+        string key = scene.Atlas + scene.Code;
+        if (_shaders.TryGetValue((scene.Id, entry), out var have))
+        {
+            if (have.Key == key) return have.Shader;
+            _shaders.Remove((scene.Id, entry));
+            have.Shader.Dispose();
+        }
+        var shader = Device.CreatePixelShader(Compile(entry, "ps_4_0", scene));
+        _shaders[(scene.Id, entry)] = (key, shader);
+        return shader;
     }
 
-    ID3D11PixelShader SceneShader(SceneInfo scene)
+    /// <summary>Shader eines Motivs jetzt schon übersetzen; <see cref="InvalidOperationException"/>, wenn das nicht geht.</summary>
+    public void Prepare(SceneInfo scene)
     {
-        return _psScene[scene.Id] ??= Device.CreatePixelShader(Compile("PSScene", "ps_4_0", scene));
+        Shader(scene, "PSScene");
+        Shader(scene, "PSGlyph");
+    }
+
+    /// <summary>Lässt sich die Bewegung eines Motivs übersetzen? Braucht keine Grafikkarte. null = ja, sonst der Fehler.</summary>
+    public static string? CheckCode(SceneInfo scene)
+    {
+        try { Compile("PSScene", "ps_4_0", scene); Compile("PSGlyph", "ps_4_0", scene); return null; }
+        catch (InvalidOperationException ex) { return ex.Message; }
     }
 
     // ------------------------------------------------------------ Atlas
@@ -460,7 +481,7 @@ internal sealed class Gpu : IDisposable
         Ctx.PSSetSampler(0, _linear);
         Ctx.OMSetRenderTargets(t.GridRtv!);
         Ctx.RSSetViewport(0, 0, t.GridW, t.GridH);
-        Ctx.PSSetShader(SceneShader(scene));
+        Ctx.PSSetShader(Shader(scene, "PSScene"));
         Ctx.Draw(3, 0);
 
         // 2) Zeichen einsetzen, verkleinerte Stufen fürs Leuchten erzeugen
@@ -468,7 +489,7 @@ internal sealed class Gpu : IDisposable
         Ctx.GenerateMips(t.GridSrv!);
         Ctx.PSSetSampler(0, _linear);
         Ctx.RSSetViewport(0, 0, t.Width, t.Height);
-        Ctx.PSSetShader(GlyphShader(scene));
+        Ctx.PSSetShader(Shader(scene, "PSGlyph"));
         Ctx.PSSetShaderResource(0, atlas);
         Ctx.PSSetShaderResource(1, t.GridSrv!);
         Ctx.Draw(3, 0);
@@ -501,8 +522,7 @@ internal sealed class Gpu : IDisposable
         DisposeAtlases();
         DisposeVideo();
         ReleaseMotif();
-        foreach (var ps in _psScene) ps?.Dispose();
-        foreach (var g in _psGlyph) g?.Dispose();
+        foreach (var (_, shader) in _shaders.Values) shader.Dispose();
         _linear.Dispose();
         _vs.Dispose();
         _cb.Dispose();

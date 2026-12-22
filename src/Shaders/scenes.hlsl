@@ -5,6 +5,7 @@
 //   PSGlyph  setzt für jedes Pixel das Zeichen aus dem Schrift-Atlas ein und legt
 //            ein weiches Leuchten (aus verkleinerten Stufen des Gitters) darunter.
 // Vorangestellt werden: #define SCENE n und je Zeichensatz #define RAMPk float2(start, anzahl).
+// Ab Nummer 100 kommt die Funktion Scene aus der importierten .motiv-Datei (siehe Motif.cs).
 
 cbuffer Params : register(b0)
 {
@@ -840,6 +841,14 @@ void Scene(float2 p, float2 cell, out float3 col, out float glyph)
     glyph = pick(RAMP1, pow(saturate(L * 1.05), 0.74) + 0.02 + j * (0.05 + 0.10 * saturate(1.0 - L * 4.0)));
     col = c * 1.75 + 0.004;
 }
+#endif
+
+#if SCENE >= 100 && defined(HAS_SCENE)
+// ---------------------------------------------------------------- Motiv mit eigener Bewegung
+// Bilder aus der .motiv-Datei (Farbe mit Alpha verrechnet, wenn das Motiv es so erwartet) und die Werkzeuge oben.
+Texture2D PartsTex : register(t2);   // teile.png
+Texture2D BaseTex  : register(t3);   // grund.png
+//@MOTIV@
 #endif
 
 // ---------------------------------------------------------------- Ausgabe

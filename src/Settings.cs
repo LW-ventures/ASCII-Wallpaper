@@ -7,7 +7,8 @@ internal enum MonitorMode { Span = 0, PerMonitor = 1, PrimaryOnly = 2 }
 
 /// <summary>Ein Motiv mit seinen Zeichensätzen (je von dünn nach dicht).</summary>
 /// <param name="Imported">Die Bilder stecken nicht in der App, sondern in einer importierten .motiv-Datei.</param>
-internal sealed record SceneInfo(int Id, string Name, string[] Ramps, bool Video = false, bool Imported = false)
+/// <param name="Code">Auch die Bewegung (HLSL mit einer Funktion Scene) kommt aus der .motiv-Datei; null = steht in scenes.hlsl.</param>
+internal sealed record SceneInfo(int Id, string Name, string[] Ramps, bool Video = false, bool Imported = false, string? Code = null)
 {
     /// <summary>Alle Zeichen hintereinander; Stelle 0 ist immer das Leerzeichen.</summary>
     public string Atlas => " " + string.Concat(Ramps);
@@ -52,7 +53,7 @@ internal static class Scenes
     /// <summary>Alle Motive, die auf diesem PC laufen können.</summary>
     public static SceneInfo[] All { get; private set; } = Available();
 
-    static SceneInfo[] Available() => BuiltIn.Concat(Importable.Where(s => Motif.Exists(s.Id))).ToArray();
+    static SceneInfo[] Available() => BuiltIn.Concat(Importable.Where(s => Motif.Exists(s.Id))).Concat(Motif.WithCode()).ToArray();
 
     /// <summary>Nach einem Import oder dem Entfernen eines Motivs.</summary>
     public static void Refresh() => All = Available();
