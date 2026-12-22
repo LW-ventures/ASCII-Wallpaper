@@ -47,7 +47,8 @@ internal static class Scenes
 internal sealed class MonitorTune
 {
     public double Inches { get; set; }   // Diagonale in Zoll, 0 = vom Bildschirm gemeldet
-    public int ShiftMm { get; set; }     // steht so viele Millimeter tiefer als angenommen
+    public int ShiftMm { get; set; }     // nebeneinander: steht so viele Millimeter tiefer als angenommen
+    public int SideMm { get; set; }      // übereinander: steht so viele Millimeter weiter rechts
 }
 
 internal sealed class AppSettings

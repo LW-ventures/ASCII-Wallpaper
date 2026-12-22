@@ -150,6 +150,7 @@ internal sealed class WebSettingsForm : Form, ISettingsWindow
             case "real": _s.RealSize = v.GetBoolean(); layout = true; break;
             case "inches": Tune(v).Inches = v.GetProperty("v").GetDouble() is >= 5 and <= 120 and var inch ? inch : 0; layout = true; break;
             case "shift": Tune(v).ShiftMm = Math.Clamp(v.GetProperty("v").GetInt32(), -300, 300); layout = true; break;
+            case "side": Tune(v).SideMm = Math.Clamp(v.GetProperty("v").GetInt32(), -300, 300); layout = true; break;
             case "pan": _s.PanPercent = v.GetInt32(); break;
             case "dock": _s.Dock = v.GetBoolean(); break;
             case "dockX": _s.DockX = v.GetInt32(); break;
@@ -220,6 +221,8 @@ internal sealed class WebSettingsForm : Form, ISettingsWindow
     {
         bool autostart = false;
         try { autostart = Autostart.IsEnabled; } catch { }
+        var mons = MonitorInfo.All(_s);
+        bool[] stacked = PhysicalLayout.Stacked(mons.Select(m => m.Bounds).ToList(), mons.Select(m => m.Primary).ToList());
         var scenes = Scenes.All.Select(x => new
         {
             id = x.Id,
@@ -236,7 +239,7 @@ internal sealed class WebSettingsForm : Form, ISettingsWindow
                 scene = _s.Scene, random = _s.RandomScene, exclude = _s.RandomExclude,
                 cell = _s.CellHeight, speed = _s.SpeedPercent, bright = _s.BrightnessPercent, glow = _s.GlowPercent, fps = _s.Fps,
                 mode = (int)_s.Monitors, gap = _s.BezelGap, real = _s.RealSize,
-                screens = MonitorInfo.All(_s).Select(m => new { key = m.Key, w = m.Bounds.Width, h = m.Bounds.Height, primary = m.Primary, auto = m.AutoInches, inches = m.ManualInches, shift = m.ShiftMm }),
+                screens = mons.Select((m, i) => new { key = m.Key, w = m.Bounds.Width, h = m.Bounds.Height, primary = m.Primary, auto = m.AutoInches, inches = m.ManualInches, shift = m.ShiftMm, side = m.SideMm, stacked = stacked[i] }),
                 pan = _s.PanPercent, dock = _s.Dock, dockX = _s.DockX, dockY = _s.DockY, dockW = _s.DockW, dockH = _s.DockH,
                 autostart, pauseFull = _s.PauseOnFullscreen, pauseMax = _s.PauseOnMaximized, autoUpdate = _s.AutoUpdate,
                 look = _s.Look,

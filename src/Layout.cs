@@ -10,8 +10,9 @@ namespace AsciiWallpaper;
 internal static class PhysicalLayout
 {
     /// <param name="Dpi">Echte Pixel je Zoll (nicht die Windows-Skalierung).</param>
-    /// <param name="ShiftMm">Von Hand verschoben, positiv = der Bildschirm steht tiefer.</param>
-    public readonly record struct In(Rectangle Px, double Dpi, bool Primary, double ShiftMm);
+    /// <param name="ShiftMm">Von Hand verschoben, positiv = der Bildschirm steht tiefer (nur nebeneinander).</param>
+    /// <param name="SideMm">Von Hand verschoben, positiv = weiter rechts (nur übereinander).</param>
+    public readonly record struct In(Rectangle Px, double Dpi, bool Primary, double ShiftMm, double SideMm = 0);
 
     /// <summary>
     /// Lage und Gesamtfläche in den Pixeln DIESES Bildschirms. Der Shader rechnet relativ zur Gesamtfläche,
@@ -37,26 +38,15 @@ internal static class PhysicalLayout
         double unitsPerMm = s.Min(x => x.Dpi) / 25.4;
         int n = s.Count;
         var x = new double[n]; var y = new double[n];
+        var shiftX = new double[n]; var shiftY = new double[n];
         double W(int i) => s[i].Px.Width / (double)scale[i];
         double H(int i) => s[i].Px.Height / (double)scale[i];
 
-        // Vom Hauptbildschirm aus jeden Nachbarn an seine Kante setzen (längste gemeinsame Kante zuerst)
-        int first = 0;
-        for (int i = 0; i < n; i++) if (s[i].Primary) first = i;
-        var placed = new List<int> { first };
-        while (placed.Count < n)
+        foreach (var (bestA, bestB) in Neighbours(s.Select(i => i.Px).ToList(), s.Select(i => i.Primary).ToList()))
         {
-            int bestA = -1, bestB = -1; double best = double.MinValue;
-            foreach (int a in placed)
-                for (int b = 0; b < n; b++)
-                {
-                    if (placed.Contains(b)) continue;
-                    double score = Contact(s[a].Px, s[b].Px);
-                    if (score > best) { best = score; bestA = a; bestB = b; }
-                }
             Rectangle A = s[bestA].Px, B = s[bestB].Px;
             double sa = scale[bestA], sb = scale[bestB];
-            if (B.Left >= A.Right || B.Right <= A.Left)
+            if (!Above(A, B))
             {
                 x[bestB] = B.Left >= A.Right
                     ? x[bestA] + W(bestA) + gap + (B.Left - A.Right) / sa
@@ -66,13 +56,15 @@ internal static class PhysicalLayout
             else
             {
                 y[bestB] = B.Top >= A.Bottom
-                    ? y[bestA] + H(bestA) + (B.Top - A.Bottom) / sa
-                    : y[bestA] - H(bestB) - (A.Top - B.Bottom) / sa;
+                    ? y[bestA] + H(bestA) + gap + (B.Top - A.Bottom) / sa
+                    : y[bestA] - H(bestB) - gap - (A.Top - B.Bottom) / sa;
                 x[bestB] = x[bestA] + Align(A.Left, A.Width, B.Left, B.Width, sa, sb);
             }
-            placed.Add(bestB);
+            // Von Hand nur entlang der gemeinsamen Kante schieben; den Abstand quer dazu regelt der Rahmenabstand
+            if (Above(A, B)) shiftX[bestB] = s[bestB].SideMm * unitsPerMm;
+            else shiftY[bestB] = s[bestB].ShiftMm * unitsPerMm;
         }
-        for (int i = 0; i < n; i++) if (i != first) y[i] += s[i].ShiftMm * unitsPerMm;
+        for (int i = 0; i < n; i++) { x[i] += shiftX[i]; y[i] += shiftY[i]; }
 
         double x0 = x.Min(), y0 = y.Min();
         double cw = Enumerable.Range(0, n).Max(i => x[i] + W(i)) - x0;
@@ -83,6 +75,40 @@ internal static class PhysicalLayout
             r[i] = new Out(
                 new Vector2((float)Math.Round((x[i] - x0) * scale[i]), (float)Math.Round((y[i] - y0) * scale[i])),
                 new Vector2((float)(cw * scale[i]), (float)(ch * scale[i])), scale[i]);
+        return r;
+    }
+
+    /// <summary>Stehen die beiden über-/untereinander (und nicht nebeneinander)?</summary>
+    static bool Above(Rectangle a, Rectangle b) => b.Left < a.Right && b.Right > a.Left;
+
+    /// <summary>Vom Hauptbildschirm aus: wer (B) wird an wen (A) gesetzt, längste gemeinsame Kante zuerst.</summary>
+    static List<(int A, int B)> Neighbours(IReadOnlyList<Rectangle> px, IReadOnlyList<bool> primary)
+    {
+        int first = 0;
+        for (int i = 0; i < px.Count; i++) if (primary[i]) first = i;
+        var placed = new List<int> { first };
+        var order = new List<(int, int)>();
+        while (placed.Count < px.Count)
+        {
+            int bestA = -1, bestB = -1; double best = double.MinValue;
+            foreach (int a in placed)
+                for (int b = 0; b < px.Count; b++)
+                {
+                    if (placed.Contains(b)) continue;
+                    double score = Contact(px[a], px[b]);
+                    if (score > best) { best = score; bestA = a; bestB = b; }
+                }
+            order.Add((bestA, bestB));
+            placed.Add(bestB);
+        }
+        return order;
+    }
+
+    /// <summary>Je Bildschirm: steht er über oder unter seinem Nachbarn?</summary>
+    public static bool[] Stacked(IReadOnlyList<Rectangle> px, IReadOnlyList<bool> primary)
+    {
+        var r = new bool[px.Count];
+        foreach (var (a, b) in Neighbours(px, primary)) r[b] = Above(px[a], px[b]);
         return r;
     }
 

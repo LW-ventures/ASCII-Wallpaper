@@ -101,7 +101,7 @@ internal sealed class WallpaperWindow : NativeWindow
 }
 
 /// <summary>Ein Bildschirm mit seiner echten Größe. Key bleibt auch nach Neustart und Umstecken gleich.</summary>
-internal sealed record MonitorInfo(string Key, string Device, Rectangle Bounds, bool Primary, double AutoInches, double ManualInches, int ShiftMm)
+internal sealed record MonitorInfo(string Key, string Device, Rectangle Bounds, bool Primary, double AutoInches, double ManualInches, int ShiftMm, int SideMm)
 {
     /// <summary>Diagonale in Zoll; 0 = unbekannt.</summary>
     public double Inches => ManualInches > 0 ? ManualInches : AutoInches;
@@ -111,7 +111,7 @@ internal sealed record MonitorInfo(string Key, string Device, Rectangle Bounds, 
     {
         string key = KeyOf(x.DeviceName);
         s.MonitorTunes.TryGetValue(key, out var tune);
-        return new MonitorInfo(key, x.DeviceName, x.Bounds, x.Primary, Measure(x.Bounds), tune?.Inches ?? 0, tune?.ShiftMm ?? 0);
+        return new MonitorInfo(key, x.DeviceName, x.Bounds, x.Primary, Measure(x.Bounds), tune?.Inches ?? 0, tune?.ShiftMm ?? 0, tune?.SideMm ?? 0);
     }).ToList();
 
     static string KeyOf(string device)
@@ -146,12 +146,14 @@ internal static class ScreenLayout
             var mons = MonitorInfo.All(s);
             if (mons.Count > 1 && mons.All(m => m.Dpi > 0))
             {
-                var input = mons.Select(m => new PhysicalLayout.In(m.Bounds, m.Dpi, m.Primary, m.ShiftMm)).ToList();
+                var input = mons.Select(m => new PhysicalLayout.In(m.Bounds, m.Dpi, m.Primary, m.ShiftMm, m.SideMm)).ToList();
                 float[] scales = PhysicalLayout.Scales(input);
                 if (s.Monitors == MonitorMode.PerMonitor)
                     return mons.Select((m, i) => new Item(m.Device, m.Bounds, Vector2.Zero, new Vector2(m.Bounds.Width, m.Bounds.Height), i * 7.31f, scales[i])).ToList();
                 // Gleiche Dichte und nichts verschoben: die Pixel-Aufteilung unten stimmt schon genau
-                if (scales.Any(x => x != 1f) || mons.Any(m => !m.Primary && m.ShiftMm != 0))
+                bool[] stacked = PhysicalLayout.Stacked(mons.Select(m => m.Bounds).ToList(), mons.Select(m => m.Primary).ToList());
+                bool moved = mons.Where((m, i) => !m.Primary && (stacked[i] ? m.SideMm != 0 || s.BezelGap > 0 : m.ShiftMm != 0)).Any();
+                if (scales.Any(x => x != 1f) || moved)
                 {
                     var o = PhysicalLayout.Span(input, Math.Max(0, s.BezelGap));
                     return mons.Select((m, i) => new Item(m.Device, m.Bounds, o[i].Offset, o[i].Canvas, 0f, o[i].Scale)).ToList();
