@@ -219,7 +219,7 @@ internal static class Program
     /// <summary>
     /// Rendert Einzelbilder als PNG, ohne den Desktop anzufassen:
     /// --snapshot out.png [--scene 0] [--time 10] [--size 5120x1440] [--cell 12] [--glow 1] [--frames 1] [--step 0.5]
-    /// [--motiv datei.motiv] [--canvas 3840x1080] [--offset 1920,0]   (Ausschnitt einer Fläche über mehrere Bildschirme)
+    /// [--motiv datei.motiv (statt --scene)] [--canvas 3840x1080] [--offset 1920,0]   (Ausschnitt einer Fläche über mehrere Bildschirme)
     /// </summary>
     static int Snapshot(string[] args)
     {
@@ -251,8 +251,8 @@ internal static class Program
                 new Vector2(float.Parse(offset[0], inv), float.Parse(offset[1], inv)), new Vector2(float.Parse(canvas[0], inv), float.Parse(canvas[1], inv)), 0f);
             using var target = gpu.CreateOffscreenTarget(spec);
             string motif = Arg("--motiv", "");
-            var info = motif.Length > 0 ? Scenes.Importable.First(x => x.Id == scene) : Scenes.Get(scene);
-            if (motif.Length > 0) gpu.UploadMotif(Motif.Load(motif));
+            var info = Scenes.Get(scene);
+            if (motif.Length > 0) { (info, var images) = Motif.Load(motif); gpu.UploadMotif(images); }
             else if (info.Imported) gpu.UploadMotif(Motif.Load(info.Id));
             gpu.VideoShore = float.Parse(Arg("--shore", gpu.VideoShore.ToString(inv)), inv);
             gpu.VideoMag = float.Parse(Arg("--mag", gpu.VideoMag.ToString(inv)), inv);

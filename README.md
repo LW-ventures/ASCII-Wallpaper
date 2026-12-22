@@ -9,7 +9,13 @@ Animierter Desktop-Hintergrund für Windows aus ASCII-Zeichen (C#, WinForms, Dir
 - **Afterburner** – Kampfjet mit Nachbrenner im Abendhimmel, darunter ein Sportwagen mit Flammen aus dem Auspuff. Erscheint erst, wenn man die passende Motiv-Datei importiert
 
 ### Motiv importieren
-Bei manchen Motiven bringt die App nur die Bewegung mit, die Bilder kommen aus einer **.motiv**-Datei: Einstellungen > Motiv > **Motiv importieren …** (oder im Tray-Menü). Die Datei wird nach `%LOCALAPPDATA%\AsciiWallpaper\Motive` kopiert, bleibt bei Updates erhalten und wird nirgendwohin hochgeladen. Motiv-Dateien gehören nicht in dieses Repo.
+Weitere Motive kommen aus einer **.motiv**-Datei: Einstellungen > Motiv > **Motiv importieren …** (oder im Tray-Menü). Die Datei wird nach `%LOCALAPPDATA%\AsciiWallpaper\Motive` kopiert, bleibt bei Updates erhalten und wird nirgendwohin hochgeladen. Motiv-Dateien gehören nicht in dieses Repo.
+
+Eine Motiv-Datei ist ein ZIP mit `motiv.json`, `grund.png`, `teile.png` und `vorschau.jpg`. Es gibt zwei Arten:
+- **Format 1** – nur Bilder, die Bewegung bringt die App mit (Afterburner): `{"format":1,"szene":5}`
+- **Format 2** – mit eigener Bewegung in `szene.hlsl`: `{"format":2,"szene":900,"name":"…","zeichen":[".:~+ox"]}`. Die Nummer (100 bis 9999) gehört fest zum Motiv. `szene.hlsl` enthält die Funktion `Scene` und darf die Werkzeuge aus `src/Shaders/scenes.hlsl` benutzen; ein kleines Beispiel steht in `tools/probe.ps1`. Neue Motive dieser Art brauchen keine neue App-Version.
+
+Der Code in `szene.hlsl` läuft nur auf der Grafikkarte und kommt nicht an Dateien oder Netz, könnte sie aber ausbremsen. Deshalb nur Motive aus vertrauenswürdiger Quelle importieren.
 
 ## Einstellungen
 Über das Tray-Symbol: Motiv (oder zufällig bei jedem Start), mehrere Bildschirme mit Rahmenabstand, Zeichengröße, Tempo, Schwenken, Steg-Lage und -Größe, Helligkeit, Bildrate, Autostart, Updates.
@@ -37,8 +43,8 @@ Die App prüft beim Start (nach 20 s) und danach alle 6 Stunden die neueste GitH
 1. Änderungen auf main bringen.
 2. Tag mit höherer Versionsnummer pushen, z. B.:
    ```
-   git tag v1.4.0
-   git push origin v1.4.0
+   git tag v1.4.1
+   git push origin v1.4.1
    ```
 3. Die Aktion **Release (exe für Auto-Update)** baut AsciiWallpaper.exe mit genau dieser Version und hängt sie an die Release. Ab dann aktualisieren sich alle laufenden Apps.
 
