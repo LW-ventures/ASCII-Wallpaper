@@ -12,7 +12,7 @@ internal sealed class SettingsForm : Form, ISettingsWindow
     readonly ComboBox _scene = MakeCombo();
     readonly ComboBox _mode = MakeCombo();
     readonly ComboBox _fps = MakeCombo();
-    readonly TrackBar _cell = MakeTrack(8, 32);
+    readonly TrackBar _cell = MakeTrack(5, 32);
     readonly TrackBar _speed = MakeTrack(25, 200);
     readonly TrackBar _bright = MakeTrack(40, 160);
     readonly TrackBar _glow = MakeTrack(0, 200);
