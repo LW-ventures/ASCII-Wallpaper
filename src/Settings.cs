@@ -45,8 +45,8 @@ internal static class Scenes
     /// <summary>Motive, für die die App nur die Bewegung mitbringt; die Bilder kommen per Import dazu.</summary>
     public static readonly SceneInfo[] Importable =
     {
-        // Afterburner: Himmel, Straße/Auto/Jet, Sterne
-        new(5, "Afterburner", new[] { ".:~+*ox", ".:~+*ox%#08@", ".+*o" }, Imported: true),
+        // Afterburner: Himmel (ohne *, das sitzt in Consolas zu hoch und macht ihn körnig), Straße/Auto/Jet, Sterne
+        new(5, "Afterburner", new[] { ".:~+ox", ".:~+*ox%#08@", ".+*o" }, Imported: true),
     };
 
     /// <summary>Alle Motive, die auf diesem PC laufen können.</summary>
