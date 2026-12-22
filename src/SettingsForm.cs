@@ -12,7 +12,7 @@ internal sealed class SettingsForm : Form, ISettingsWindow
     readonly ComboBox _scene = MakeCombo();
     readonly ComboBox _mode = MakeCombo();
     readonly ComboBox _fps = MakeCombo();
-    readonly TrackBar _cell = MakeTrack(8, 32);
+    readonly TrackBar _cell = MakeTrack(5, 32);
     readonly TrackBar _speed = MakeTrack(25, 200);
     readonly TrackBar _bright = MakeTrack(40, 160);
     readonly TrackBar _glow = MakeTrack(0, 200);
@@ -25,6 +25,7 @@ internal sealed class SettingsForm : Form, ISettingsWindow
     readonly Label _gapVal = MakeValue();
     readonly Label _cellVal = MakeValue(), _speedVal = MakeValue(), _brightVal = MakeValue(), _glowVal = MakeValue();
     readonly Label _monitors = new() { AutoSize = true, ForeColor = Muted, Margin = new Padding(3, 0, 3, 10) };
+    readonly CheckBox _real = MakeCheck("Unterschiedlich große Bildschirme ausgleichen");
     readonly CheckBox _autostart = MakeCheck("Mit Windows starten");
     readonly CheckBox _pauseFull = MakeCheck("Pausieren, solange ein Spiel oder Video im Vollbild läuft");
     readonly CheckBox _pauseMax = MakeCheck("Auch pausieren, wenn ein Fenster maximiert ist");
@@ -89,6 +90,7 @@ internal sealed class SettingsForm : Form, ISettingsWindow
         t.Controls.Add(_monitors, 1, t.RowCount);
         t.SetColumnSpan(_monitors, 2);
         t.RowCount++;
+        AddSpan(t, _real);
         AddRow(t, "Abstand", _gap, _gapVal);
         t.Controls.Add(new Label(), 0, t.RowCount);
         var gapHint = new Label { AutoSize = true, ForeColor = Muted, Margin = new Padding(3, 0, 3, 10), Text = "Breite der Rahmen zwischen den Bildschirmen (nur beim Spannen).\nBei 27\" QHD sind 2 cm etwa 85 px." };
@@ -151,6 +153,7 @@ internal sealed class SettingsForm : Form, ISettingsWindow
         _dockW.ValueChanged += (_, _) => Change(() => _s.DockW = _dockW.Value);
         _dockH.ValueChanged += (_, _) => Change(() => _s.DockH = _dockH.Value);
         _mode.SelectedIndexChanged += (_, _) => Change(() => _s.Monitors = (MonitorMode)_mode.SelectedIndex, layout: true);
+        _real.CheckedChanged += (_, _) => Change(() => _s.RealSize = _real.Checked, layout: true);
         _fps.SelectedIndexChanged += (_, _) => Change(() => _s.Fps = FpsValues[Math.Max(0, _fps.SelectedIndex)]);
         _gap.ValueChanged += (_, _) => Change(() => _s.BezelGap = _gap.Value, layout: true);
         _cell.ValueChanged += (_, _) => Change(() => _s.CellHeight = _cell.Value);
@@ -196,6 +199,7 @@ internal sealed class SettingsForm : Form, ISettingsWindow
         _dockX.Value = Math.Clamp(_s.DockX, 0, 100); _dockY.Value = Math.Clamp(_s.DockY, 0, 100);
         _dockW.Value = Math.Clamp(_s.DockW, 5, 100); _dockH.Value = Math.Clamp(_s.DockH, 5, 100);
         _mode.SelectedIndex = Math.Clamp((int)_s.Monitors, 0, _mode.Items.Count - 1);
+        _real.Checked = _s.RealSize;
         int fi = Array.IndexOf(FpsValues, _s.Fps);
         _fps.SelectedIndex = fi < 0 ? 1 : fi;
         _cell.Value = Math.Clamp(_s.CellHeight, _cell.Minimum, _cell.Maximum);

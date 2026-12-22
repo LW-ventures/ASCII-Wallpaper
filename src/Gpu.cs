@@ -27,7 +27,7 @@ internal struct FrameParams
 }
 
 /// <summary>Ein Fenster (oder ein Offscreen-Bild), in das gezeichnet wird.</summary>
-internal sealed record TargetSpec(IntPtr Hwnd, string Device, Rectangle Screen, Vector2 Offset, Vector2 Canvas, float Seed);
+internal sealed record TargetSpec(IntPtr Hwnd, string Device, Rectangle Screen, Vector2 Offset, Vector2 Canvas, float Seed, float Scale = 1f);
 
 internal sealed class Target : IDisposable
 {
@@ -72,10 +72,8 @@ internal sealed class Gpu : IDisposable
     readonly ID3D11PixelShader?[] _psGlyph = new ID3D11PixelShader?[8];
     readonly ID3D11SamplerState _linear;
 
-    ID3D11Texture2D? _atlas;
-    ID3D11ShaderResourceView? _atlasSrv;
-    string _atlasRamp = "";
-    int _atlasW, _atlasH;
+    // je Zeichengröße einer: Bildschirme mit anderer Pixeldichte brauchen gleichzeitig einen eigenen
+    readonly Dictionary<(string Ramp, int W, int H), (ID3D11Texture2D Tex, ID3D11ShaderResourceView Srv)> _atlases = new();
 
     ID3D11Texture2D? _video, _videoUV;
     ID3D11ShaderResourceView? _videoSrv, _videoUVSrv;
@@ -133,24 +131,29 @@ internal sealed class Gpu : IDisposable
 
     // ------------------------------------------------------------ Atlas
 
-    void EnsureAtlas(string ramp, int cw, int ch)
+    void DisposeAtlases()
     {
-        if (_atlas != null && _atlasRamp == ramp && _atlasW == cw && _atlasH == ch) return;
-        _atlasSrv?.Dispose();
-        _atlas?.Dispose();
+        foreach (var (tex, srv) in _atlases.Values) { srv.Dispose(); tex.Dispose(); }
+        _atlases.Clear();
+    }
+
+    ID3D11ShaderResourceView EnsureAtlas(string ramp, int cw, int ch)
+    {
+        if (_atlases.TryGetValue((ramp, cw, ch), out var have)) return have.Srv;
+        if (_atlases.Count >= 8) DisposeAtlases();   // alte Größen/Motive wegräumen
 
         byte[] data = BuildAtlas(ramp, cw, ch, out int width);
         var desc = new Texture2DDescription(Format.R8_UNorm, (uint)width, (uint)ch, 1, 1, BindFlags.ShaderResource, ResourceUsage.Immutable);
+        ID3D11Texture2D tex;
         var handle = GCHandle.Alloc(data, GCHandleType.Pinned);
         try
         {
-            _atlas = Device.CreateTexture2D(desc, new[] { new SubresourceData(handle.AddrOfPinnedObject(), (uint)width) });
+            tex = Device.CreateTexture2D(desc, new[] { new SubresourceData(handle.AddrOfPinnedObject(), (uint)width) });
         }
         finally { handle.Free(); }
-        _atlasSrv = Device.CreateShaderResourceView(_atlas);
-        _atlasRamp = ramp;
-        _atlasW = cw;
-        _atlasH = ch;
+        var srv = Device.CreateShaderResourceView(tex);
+        _atlases[(ramp, cw, ch)] = (tex, srv);
+        return srv;
     }
 
     /// <summary>Zeichnet die Zeichen der Reihe nach in ein Graustufenbild (eine Zelle je Zeichen).</summary>
@@ -380,7 +383,10 @@ internal sealed class Gpu : IDisposable
 
     public void Render(Target t, SceneInfo scene, int cw, int ch, float time, float brightness, float glow)
     {
-        EnsureAtlas(scene.Atlas, cw, ch);
+        float scale = t.Spec.Scale;
+        cw = Math.Max(4, (int)MathF.Round(cw * scale));
+        ch = Math.Max(4, (int)MathF.Round(ch * scale));
+        var atlas = EnsureAtlas(scene.Atlas, cw, ch);
         EnsureGrid(t, cw, ch);
 
         var p = new FrameParams
@@ -403,7 +409,7 @@ internal sealed class Gpu : IDisposable
             VideoVel = VideoVel,
             Bloom = scene.Video ? Bloom : 0f,
             // Koi-Teich: leichtes Schwenken wie im Wind (Pixel); Zeichen werden nur verschoben, nicht neu gesetzt
-            Pad = scene.Id == 3 ? KoiCam(PanClock) : Vector3.Zero,
+            Pad = scene.Id == 3 ? KoiCam(PanClock) * scale : Vector3.Zero,
             Dock = scene.Id == 3 && DockFrac.Z > 0 ? DockRect(t.Spec.Canvas) : Vector4.Zero,
         };
         Ctx.UpdateSubresource(in p, _cb);
@@ -428,7 +434,7 @@ internal sealed class Gpu : IDisposable
         Ctx.PSSetSampler(0, _linear);
         Ctx.RSSetViewport(0, 0, t.Width, t.Height);
         Ctx.PSSetShader(GlyphShader(scene));
-        Ctx.PSSetShaderResource(0, _atlasSrv!);
+        Ctx.PSSetShaderResource(0, atlas);
         Ctx.PSSetShaderResource(1, t.GridSrv!);
         Ctx.Draw(3, 0);
         Ctx.PSSetShaderResource(1, null!);
@@ -457,8 +463,7 @@ internal sealed class Gpu : IDisposable
     {
         Ctx.ClearState();
         Ctx.Flush();
-        _atlasSrv?.Dispose();
-        _atlas?.Dispose();
+        DisposeAtlases();
         DisposeVideo();
         foreach (var ps in _psScene) ps?.Dispose();
         foreach (var g in _psGlyph) g?.Dispose();
