@@ -126,11 +126,12 @@ internal sealed class TrayApp : ApplicationContext
             var host = DesktopHost.Prepare();
             var created = new List<WallpaperWindow>();
             var specs = new List<TargetSpec>();
-            foreach (var it in ScreenLayout.Compute(_s.Monitors, _s.BezelGap))
+            foreach (var it in ScreenLayout.Compute(_s))
             {
                 var w = new WallpaperWindow(host, it.Screen);
                 created.Add(w);
-                specs.Add(new TargetSpec(w.Handle, it.Device, it.Screen, it.Offset, it.Canvas, it.Seed));
+                specs.Add(new TargetSpec(w.Handle, it.Device, it.Screen, it.Offset, it.Canvas, it.Seed, it.Scale));
+                Log.Write($"  {it.Device}: {it.Screen.Width}×{it.Screen.Height}, Lage {it.Offset.X:F0}/{it.Offset.Y:F0} in {it.Canvas.X:F0}×{it.Canvas.Y:F0}, Zeichen ×{it.Scale:F2}");
             }
             Log.Write($"Desktop-Ebene: {host.Model}, {specs.Count} Fenster, {ScreenLayout.Describe()}");
 

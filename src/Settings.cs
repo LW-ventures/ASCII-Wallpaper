@@ -43,6 +43,13 @@ internal static class Scenes
     public static SceneInfo Get(int id) => All.FirstOrDefault(s => s.Id == id) ?? All[0];
 }
 
+/// <summary>Handkorrektur für einen Bildschirm.</summary>
+internal sealed class MonitorTune
+{
+    public double Inches { get; set; }   // Diagonale in Zoll, 0 = vom Bildschirm gemeldet
+    public int ShiftMm { get; set; }     // steht so viele Millimeter tiefer als angenommen
+}
+
 internal sealed class AppSettings
 {
     public int Scene { get; set; } = 0;
@@ -69,6 +76,10 @@ internal sealed class AppSettings
     public int CellHeight { get; set; } = 13;
     /// <summary>Breite der Lücke zwischen nebeneinanderstehenden Bildschirmen (Rahmen), in Pixeln.</summary>
     public int BezelGap { get; set; } = 0;
+    /// <summary>Unterschiedlich große/scharfe Bildschirme ausgleichen: Zeichen und Bild in echter Größe.</summary>
+    public bool RealSize { get; set; } = true;
+    /// <summary>Handkorrekturen je Bildschirm (Schlüssel: MonitorInfo.Key).</summary>
+    public Dictionary<string, MonitorTune> MonitorTunes { get; set; } = new();
     public int SpeedPercent { get; set; } = 100;
     public int BrightnessPercent { get; set; } = 100;
     public int GlowPercent { get; set; } = 100;
@@ -86,7 +97,7 @@ internal sealed class AppSettings
     public void ResetToDefaults()
     {
         var d = new AppSettings();
-        Scene = d.Scene; RandomScene = d.RandomScene; RandomExclude = d.RandomExclude; PanPercent = d.PanPercent; Dock = d.Dock; DockX = d.DockX; DockY = d.DockY; DockW = d.DockW; DockH = d.DockH; Monitors = d.Monitors; BezelGap = d.BezelGap; CellHeight = d.CellHeight; SpeedPercent = d.SpeedPercent;
+        Scene = d.Scene; RandomScene = d.RandomScene; RandomExclude = d.RandomExclude; PanPercent = d.PanPercent; Dock = d.Dock; DockX = d.DockX; DockY = d.DockY; DockW = d.DockW; DockH = d.DockH; Monitors = d.Monitors; BezelGap = d.BezelGap; RealSize = d.RealSize; MonitorTunes = d.MonitorTunes; CellHeight = d.CellHeight; SpeedPercent = d.SpeedPercent;
         BrightnessPercent = d.BrightnessPercent; GlowPercent = d.GlowPercent; Fps = d.Fps;
         PauseOnFullscreen = d.PauseOnFullscreen; PauseOnMaximized = d.PauseOnMaximized; AutoUpdate = d.AutoUpdate;
     }
@@ -122,6 +133,7 @@ internal sealed class AppSettings
             if (File.Exists(FilePath))
             {
                 var s = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath), Json) ?? new AppSettings();
+                s.MonitorTunes ??= new();
                 s.RandomExclude ??= Array.Empty<int>();
                 if (!Scenes.All.Any(x => x.Id == s.Scene)) s.Scene = 0;
                 if (s.RandomScene) { var pool = s.RandomPool(); s.Scene = pool[Random.Shared.Next(pool.Length)].Id; }   // jedes Mal ein anderes Motiv aus der Auswahl

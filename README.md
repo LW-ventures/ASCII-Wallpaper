@@ -14,6 +14,9 @@ Das Fenster ist eine eingebettete Seite (`src/ui/settings.html`, angezeigt mit W
 
 Einstellungen, Log und Browser-Daten liegen unter `%LOCALAPPDATA%\AsciiWallpaper`, neben der .exe liegt nur die .exe.
 
+### Unterschiedliche Bildschirme
+Bei Bildschirmen mit verschiedener Größe und Auflösung gleicht **Größen ausgleichen** (Bildschirme, standardmäßig an) die Pixeldichte aus: Zeichen sind überall gleich groß und das Bild läuft beim Spannen passend durch. Die Diagonale meldet der Bildschirm meist selbst, sonst trägt man sie ein; mit **Höhe versetzt** stellt man nach, wenn ein Bildschirm höher oder tiefer steht. Zeichengröße und Rahmenabstand gelten in Pixeln des gröbsten Bildschirms.
+
 ## Bauen
 ```
 dotnet publish src -c Release --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o dist
