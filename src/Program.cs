@@ -16,6 +16,7 @@ internal static class Program
         if (args.Length > 1 && args[0] == "--analyze-video") return AnalyzeVideo(args[1], args.Contains("--diff-only"));
         if (args.Length > 1 && args[0] == "--write-icon") { AppIcon.WriteIco(args[1]); return 0; }
         if (args.Length > 1 && args[0] == "--icon-sheet") { AppIcon.Sheet(args[1]); return 0; }
+        if (args.Length > 3 && args[0] == "--atlas") return AtlasSheet(args[1], int.Parse(args[2]), args[3..]);
         if (args.Length > 1 && args[0] == "--settings-shot") return SettingsShot(args[1]);
         if (args.Length > 1 && args[0] == "--import-motif") return ImportMotif(args[1]);
         if (args.Length > 1 && args[0] == "--mem-test") return MemTest(args[1]);
@@ -47,6 +48,22 @@ internal static class Program
 
         bool openSettings = !args.Contains("--hidden") && !File.Exists(Path.Combine(AppSettings.Dir, "settings.json"));
         Application.Run(new TrayApp(showEvent, openSettings, Updater.JustUpdatedTo(args)));
+        return 0;
+    }
+
+    /// <summary>Zeichensatz eines Motivs als Bild, je Zeichengröße eine Zeile: --atlas out.png 5 8 13 (Motiv, dann Größen)</summary>
+    static int AtlasSheet(string path, int scene, string[] sizes)
+    {
+        string ramp = Scenes.BuiltIn.Concat(Scenes.Importable).First(x => x.Id == scene).Atlas;
+        var rows = sizes.Select(s => int.Parse(s)).Select(ch => (H: ch, Data: Gpu.BuildAtlas(ramp, AppSettings.CellWidthFor(ch), ch, out int w), W: w)).ToArray();
+        using var bmp = new Bitmap(rows.Max(r => r.W), rows.Sum(r => r.H));
+        int top = 0;
+        foreach (var r in rows)
+        {
+            for (int y = 0; y < r.H; y++) for (int x = 0; x < r.W; x++) { int v = r.Data[y * r.W + x]; bmp.SetPixel(x, top + y, Color.FromArgb(v, v, v)); }
+            top += r.H;
+        }
+        bmp.Save(path, System.Drawing.Imaging.ImageFormat.Png);
         return 0;
     }
 

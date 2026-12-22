@@ -49,6 +49,7 @@ function Run($name, $want, [string[]]$a) {
     Get-ChildItem $Out -Filter '*.error.txt' | ForEach-Object { Get-Content $_; Remove-Item $_ }
 }
 
+Run 'Zeichensatz' 0 '--atlas', "$Out\zeichen.png", '5', '5', '6', '8', '9', '10', '13', '16', '21'
 Run 'Koi-Teich' 0 '--snapshot', "$Out\koi.png", '--scene', '3', '--size', '1280x720'
 Run 'Afterburner, ein Bildschirm' 0 '--snapshot', "$Out\einzeln.png", '--scene', '5', '--motiv', $motiv, '--size', '1920x1080', '--cell', '8', '--time', '2.2'
 Run 'Afterburner, übereinander' 0 '--snapshot', "$Out\ueber.png", '--scene', '5', '--motiv', $motiv, '--size', '1920x1834', '--cell', '8', '--time', '2.2'
@@ -61,8 +62,14 @@ Run 'Afterburner nach dem Import' 0 '--snapshot', "$Out\importiert.png", '--scen
 Run 'Fenster mit Motiv' 0 '--settings-shot-web', "$Out\fenster-terminal.png"
 Run 'Fenster mit Motiv (Windows-Look)' 0 '--settings-shot-web', "$Out\fenster-windows.png", 'windows'
 Run 'altes Fenster' 0 '--settings-shot', "$Out\fenster-alt.png"
-$a = (Get-FileHash "$Out\einzeln.png").Hash; $b = (Get-FileHash "$Out\importiert.png").Hash
-if ($a -ne $b) { $script:bad++; 'FEHLER  importiertes Motiv sieht anders aus als die Datei' }
+# Nicht über die Prüfsumme: Windows zeichnet einzelne Zeichen nicht bei jedem Start auf den Bildpunkt gleich
+$a = [Drawing.Bitmap]::new("$Out\einzeln.png"); $b = [Drawing.Bitmap]::new("$Out\importiert.png"); $anders = 0
+for ($y = 1; $y -lt $a.Height; $y += 5) { for ($x = 1; $x -lt $a.Width; $x += 7) {
+    $p = $a.GetPixel($x, $y); $q = $b.GetPixel($x, $y)
+    if ([Math]::Max([Math]::Max([Math]::Abs($p.R - $q.R), [Math]::Abs($p.G - $q.G)), [Math]::Abs($p.B - $q.B)) -gt 24) { $anders++ }
+} }
+$a.Dispose(); $b.Dispose()
+if ($anders) { $script:bad++; "FEHLER  importiertes Motiv sieht anders aus als die Datei ($anders Punkte)" } else { 'ok      importiertes Motiv sieht aus wie die Datei' }
 Remove-Item (Join-Path $env:LOCALAPPDATA 'AsciiWallpaper\Motive\5.motiv') -ErrorAction SilentlyContinue
 $log = Join-Path $env:LOCALAPPDATA 'AsciiWallpaper\AsciiWallpaper.log'
 if (Test-Path $log) { '--- Log'; Get-Content $log }

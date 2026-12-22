@@ -32,7 +32,7 @@ internal sealed record SceneInfo(int Id, string Name, string[] Ramps, bool Video
 internal static class Scenes
 {
     /// <summary>Motive, die fertig in der App stecken.</summary>
-    static readonly SceneInfo[] BuiltIn =
+    public static readonly SceneInfo[] BuiltIn =
     {
         //                       Wasser, Schaum,        Sand, Funkeln     – aus dem Strandvideo
         new(0, "Brandung",   new[] { "-=~+",  ".:~+*ox%#08@",  ".:,'", "*+o'" }, Video: true),
