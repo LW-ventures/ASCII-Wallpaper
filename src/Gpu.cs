@@ -24,6 +24,7 @@ internal struct FrameParams
     public float Bloom;
     public Vector3 Pad;
     public Vector4 Dock;   // Steg: links, oben, rechts, unten (Pixel der Gesamtfläche); 0 = kein Steg
+    public Vector4 Picture; // Motiv aus Bildern: Lage des Grundbilds (Pixel der Gesamtfläche)
 }
 
 /// <summary>Ein Fenster (oder ein Offscreen-Bild), in das gezeichnet wird.</summary>
@@ -79,6 +80,9 @@ internal sealed class Gpu : IDisposable
     ID3D11ShaderResourceView? _videoSrv, _videoUVSrv;
     int _videoW, _videoH, _videoN;
     double _videoFps = 30;
+
+    ID3D11Texture2D? _base, _parts;                  // Bilder eines importierten Motivs
+    ID3D11ShaderResourceView? _baseSrv, _partsSrv;
 
     /// <summary>Zum Ausprobieren: Shader aus einer Datei statt aus der Anwendung.</summary>
     public static string? SourceOverride;
@@ -262,6 +266,36 @@ internal sealed class Gpu : IDisposable
         _videoUV?.Dispose(); _videoUV = null;
         _videoN = 0;
     }
+
+    // ------------------------------------------------------------ Bilder eines importierten Motivs
+
+    public void UploadMotif(MotifImages m)
+    {
+        ReleaseMotif();
+        (_base, _baseSrv) = MakeImage(m.Base);
+        (_parts, _partsSrv) = MakeImage(m.Parts);
+        Ctx.Flush();
+    }
+
+    public void ReleaseMotif()
+    {
+        _baseSrv?.Dispose(); _baseSrv = null;
+        _partsSrv?.Dispose(); _partsSrv = null;
+        _base?.Dispose(); _base = null;
+        _parts?.Dispose(); _parts = null;
+    }
+
+    (ID3D11Texture2D, ID3D11ShaderResourceView) MakeImage(MotifImage img)
+    {
+        var tex = MakeVideoTexture(img.Width, img.Height, 1, Format.B8G8R8A8_UNorm);
+        var srv = Device.CreateShaderResourceView(tex);
+        var handle = GCHandle.Alloc(img.Bgra, GCHandleType.Pinned);
+        try { Ctx.UpdateSubresource(tex, 0, null, handle.AddrOfPinnedObject(), (uint)img.Width * 4, 0); }
+        finally { handle.Free(); }
+        Ctx.GenerateMips(srv);
+        return (tex, srv);
+    }
+
     // ------------------------------------------------------------ Ziele
 
     public Target CreateWindowTarget(TargetSpec spec)
@@ -407,10 +441,11 @@ internal sealed class Gpu : IDisposable
             VideoFrame = FrameIndex(),
             VideoFrames = _videoN,
             VideoVel = VideoVel,
-            Bloom = scene.Video ? Bloom : 0f,
+            Bloom = scene.Video ? Bloom : scene.Imported ? 0.3f : 0f,
             // Koi-Teich: leichtes Schwenken wie im Wind (Pixel); Zeichen werden nur verschoben, nicht neu gesetzt
             Pad = scene.Id == 3 ? KoiCam(PanClock) * scale : Vector3.Zero,
             Dock = scene.Id == 3 && DockFrac.Z > 0 ? DockRect(t.Spec.Canvas) : Vector4.Zero,
+            Picture = scene.Imported ? PictureLayout.Rect(t.Spec.Canvas, new Vector2(t.Width, t.Height)) : Vector4.Zero,
         };
         Ctx.UpdateSubresource(in p, _cb);
 
@@ -420,8 +455,8 @@ internal sealed class Gpu : IDisposable
 
         // 1) Szene pro Zeichenzelle
         Ctx.PSSetShaderResource(1, null!);
-        Ctx.PSSetShaderResource(2, scene.Video ? _videoSrv! : null!);
-        Ctx.PSSetShaderResource(3, scene.Video ? _videoUVSrv! : null!);
+        Ctx.PSSetShaderResource(2, scene.Video ? _videoSrv! : scene.Imported ? _partsSrv! : null!);
+        Ctx.PSSetShaderResource(3, scene.Video ? _videoUVSrv! : scene.Imported ? _baseSrv! : null!);
         Ctx.PSSetSampler(0, _linear);
         Ctx.OMSetRenderTargets(t.GridRtv!);
         Ctx.RSSetViewport(0, 0, t.GridW, t.GridH);
@@ -465,6 +500,7 @@ internal sealed class Gpu : IDisposable
         Ctx.Flush();
         DisposeAtlases();
         DisposeVideo();
+        ReleaseMotif();
         foreach (var ps in _psScene) ps?.Dispose();
         foreach (var g in _psGlyph) g?.Dispose();
         _linear.Dispose();

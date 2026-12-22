@@ -6,6 +6,10 @@ Animierter Desktop-Hintergrund für Windows aus ASCII-Zeichen (C#, WinForms, Dir
 - **Brandung** – Wellen aus einem Drohnenvideo (Pexels), in Zeichen umgesetzt
 - **Koi-Teich** – komplett berechnet: Kois, Seerosen, fließendes Wasser, sanfter Kamera-Schwenk und ein Holzsteg als Ablage für die Desktop-Symbole
 - **Miami Vice – Sunset Boulevard** – prozedurale Miami-Skyline im Sonnenuntergang mit Palmen, bewegten Wasserreflexen und einem offenen schwarzen Ferrari 365 GTB/4 Daytona Spider
+- **Afterburner** – Kampfjet mit Nachbrenner im Abendhimmel, darunter ein Sportwagen mit Flammen aus dem Auspuff. Erscheint erst, wenn man die passende Motiv-Datei importiert
+
+### Motiv importieren
+Bei manchen Motiven bringt die App nur die Bewegung mit, die Bilder kommen aus einer **.motiv**-Datei: Einstellungen > Motiv > **Motiv importieren …** (oder im Tray-Menü). Die Datei wird nach `%LOCALAPPDATA%\AsciiWallpaper\Motive` kopiert, bleibt bei Updates erhalten und wird nirgendwohin hochgeladen. Motiv-Dateien gehören nicht in dieses Repo.
 
 ## Einstellungen
 Über das Tray-Symbol: Motiv (oder zufällig bei jedem Start), mehrere Bildschirme mit Rahmenabstand, Zeichengröße, Tempo, Schwenken, Steg-Lage und -Größe, Helligkeit, Bildrate, Autostart, Updates.

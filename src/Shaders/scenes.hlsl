@@ -27,9 +27,7 @@ cbuffer Params : register(b0)
     float  Bloom;        // zusätzlicher Schein nur um sehr helle Stellen (0 = aus)
     float3 Pad;
     float4 Dock;         // Steg (nur Koi-Teich)
-    float4 Jet;          // Afterburner: Bildschirm mit dem Jet (links, oben, rechts, unten in Pixeln der Gesamtfläche)
-    float4 Ground;       // Afterburner: Bildschirm darunter mit Straße und Auto (0 = keiner)
-    float4 Far;          // Afterburner: Nachbarbildschirm mit dem zweiten Jet in der Ferne (0 = keiner)
+    float4 Picture;      // Motiv aus Bildern: Lage des Grundbilds (links, oben, rechts, unten in Pixeln der Gesamtfläche)
 };
 
 Texture2D<float>  Atlas : register(t0);
@@ -680,209 +678,167 @@ void Scene(float2 p, float2 cell, out float3 col, out float glyph)
 }
 #endif
 
-// ---------------------------------------------------------------- 5: Afterburner
-// RAMP0 Himmel, RAMP1 Flächen und Flammen, RAMP2 Sterne und Stadtlichter
-//
-// Jet und Straße mit Auto kommen aus zwei eigenen Bildern (echte Tonwerte statt gezeichneter Umrisse);
-// Himmel, Stadt, Nachbrenner und Auspuffflammen werden berechnet und passen sich jeder Bildschirmform an.
-// Der Jet sitzt auf dem Bildschirm "Jet", die Straße füllt "Ground" darunter (nur übereinander),
-// ein zweiter Jet fliegt klein in der Ferne auf "Far" (nur nebeneinander).
-
 #if SCENE == 5
-Texture2D<float4> JetTex  : register(t2);   // freigestellter Jet, Alpha = Form
-Texture2D<float4> RoadTex : register(t3);   // Straße, Auto, Stadt
+// ---------------------------------------------------------------- Szene 5: Afterburner
+// Kampfjet mit Nachbrenner im Abendhimmel, darunter ein Sportwagen auf der Autobahn. Die Bilder stecken nicht
+// in der App, sondern kommen aus einer importierten .motiv-Datei (siehe Motif.cs): Grundbild (4096 x 2048,
+// Alpha: 1 Himmel, 0.5 Straße, 0.25 Auto) und Einzelteile (2048 x 1024: Jet, Jetflamme, Auspuffflammen).
+// Alles, was sich bewegt, rechnet der Shader.
+Texture2D PartsTex : register(t2);
+Texture2D BaseTex : register(t3);
 
-#ifndef AB_DUSK
-#define AB_DUSK 1.0          // Dämmerung am Horizont: 0 = keine
-#endif
-#define AB_HORIZON 0.178     // Horizont im Straßenbild (Anteil der Höhe)
+float Lod(float texel) { return max(log2(texel) - 0.35, 0.0); }
 
-static const float2 JET_SIZE = float2(1360.0, 500.0), ROAD_SIZE = float2(1618.0, 1080.0);
-
-// Art der Zelle: 0 Himmel, 1 Fläche (Bild, Flammen), 2 Lichtpunkt
-struct Pix { float3 c; float kind; };
-
-// Bildstufe passend zur Zellengröße, damit jede Zelle den Mittelwert ihrer Fläche zeigt
-float Lod(float texel) { return max(log2(max(texel, 1.0)) - 0.35, 0.0); }
-
-// Strahl: a = Strecke hinter der Düse, b = quer dazu; r = Radius der Düse, len = Länge
-float3 Plume(float2 q, float r, float len, float seed)
+// Jet: q in Bildpunkten des Teilebilds (1500 x 431), px = Bildpunkte je Zeichen
+void AbJet(float2 q, float px, float seed, inout float3 c, inout float sky)
 {
-    float a = q.x, b = q.y;
-    if (a < -0.45 * sqrt(max(r * r - b * b, 0.0)) || a > len) return 0.0;
-    float k = max(a, 0.0) / len;
-    float n = fbm3(float2(a / r * 0.36 - Time * 9.0 + seed, b / r * 0.95 + seed)) - 0.5;
-    float w = r * (1.02 + 0.55 * k) * (1.0 + 0.7 * n * smoothstep(0.05, 0.6, k));
-    float x = abs(b) / w;
-    float body = exp(-x * x * 1.9) * pow(1.0 - k, 1.35) * (1.0 + 0.10 * sin(Time * 47.0 + seed)) * (0.88 + 0.6 * n * k);
-    float dia = 0.5 + 0.5 * cos(a * 1.75 / r);                 // Stoßwellen: stehen fest hinter der Düse
-    float cw = b / (r * (0.46 + 0.40 * dia) * (1.0 - 0.70 * smoothstep(0.0, 0.66, k)));
-    float core = exp(-cw * cw * 1.4) * (1.0 - smoothstep(0.10, 0.62, k)) * (0.42 + 0.58 * dia);
-    float3 c = lerp(float3(0.10, 0.30, 1.00), float3(0.36, 0.20, 0.95), smoothstep(0.25, 0.95, k)) * body * 1.05;
-    c += float3(0.30, 0.50, 1.00) * body * body * 0.55;
-    c += float3(1.00, 0.95, 0.98) * core * 1.20;
-    return c;
-}
-
-// Himmel: oben schwarz, dann Dunkelblau, Violett und am Horizont das letzte Abendrot; lange flache Wolkenbänder
-float3 AbSky(float2 p, float2 cell, float yh, float top, out float star)
-{
-    float h = saturate((yh - p.y) / max(yh - top, 0.1));       // 0 am Horizont, 1 am oberen Rand
-    float asp = CanvasSize.x / CanvasSize.y;
-    float side = 0.72 + 0.28 * exp(-pow((p.x - 0.60 * asp) * 1.0, 2.0));
-    float3 c = float3(0.110, 0.240, 0.560) * (1.0 - smoothstep(0.45, 0.99, h));
-    float3 dusk = float3(0.300, 0.125, 0.105) * exp(-h * h * 7.0) + float3(0.600, 0.280, 0.045) * exp(-h * 5.0);
-    c = lerp(c, c * 0.18, exp(-h * h * 8.0) * min(AB_DUSK, 1.0)) + dusk * side * AB_DUSK;
-    // Wolken: weit gestreckt, dunkel vor dem Abendrot, Unterkante warm angeleuchtet
-    float2 cp = float2(p.x * 1.1 - Time * 0.004, h * 10.0);
-    float n0 = fbm(cp + 3.0), n1 = fbm(cp + float2(0.0, -0.35) + 3.0);
-    float band = smoothstep(0.02, 0.12, h) * (1.0 - smoothstep(0.35, 0.75, h));
-    float cl = smoothstep(0.42, 0.78, n0) * band;
-    c *= 1.0 - 0.50 * cl;
-    c += (float3(0.34, 0.13, 0.08) * AB_DUSK * exp(-h * 3.5) + float3(0.03, 0.05, 0.11)) * saturate((n0 - n1) * 3.0) * band * side;
-    star = step(0.9965, hash12(cell + 11.0)) * smoothstep(0.40, 0.8, h) * (0.35 + 0.65 * hash12(cell * 1.7)) * (1.0 - cl);
-    return c;
-}
-
-// Stadt unterhalb des Horizonts; t = 0 am Horizont, 1 vorne. Hinten dicht an dicht, nach vorne Straßenzüge
-float3 AbCity(float2 p, float2 cell, float t)
-{
-    float h = hash12(cell + 3.0), k = hash12(cell * 1.31 + 8.0);
-    float z = 1.0 / (t + 0.10);                                // Entfernung
-    float2 g = float2((p.x - 0.5 * CanvasSize.x / CanvasSize.y) * z, z * 1.6);
-    float dist = smoothstep(0.40, 0.68, fbm3(g * 0.9 + 4.0));
-    float2 st = abs(frac(mul(rot(0.5), g) * 1.3) - 0.5);
-    float street = smoothstep(0.10, 0.0, min(st.x, st.y) - 0.01 * z);
-    float dens = dist * (0.62 * exp(-t * 7.0) + 0.16 * (1.0 - t)) + street * 0.24 * (1.0 - t) * (0.35 + dist);
-    float on = step(1.0 - dens, h);
-    float tw = 0.78 + 0.22 * sin(Time * (1.0 + 3.0 * k) + k * 40.0);
-    float3 col = k < 0.66 ? float3(1.00, 0.62, 0.28) : k < 0.90 ? float3(1.00, 0.90, 0.74) : float3(0.55, 0.80, 1.00);
-    return col * on * tw * (0.30 + 0.75 * k * k) + float3(0.16, 0.075, 0.035) * dist * exp(-t * 6.0) + float3(0.012, 0.014, 0.028);
-}
-
-// Jet mit zwei Strahlen; q in Bildpunkten des Jet-Bilds, texel = Bildpunkte je Zelle, far = Dunst (0 nah, 1 fern)
-void AbJet(float2 q, float texel, float len, float far, inout Pix o)
-{
-    float2 ax = normalize(float2(1.0, 0.035)), ay = float2(-ax.y, ax.x);
-    float flick = 0.90 + 0.10 * vnoise(float2(Time * 11.0, 1.0));
-    float2 e1 = q - float2(1182.0, 381.0), e2 = q - float2(1250.0, 388.0);
-
-    // Licht des Strahls auf die Luft, nur nah an der Flamme
-    float2 gl = (q - float2(1250.0 + len * 0.30, 392.0)) / float2(len * 0.42, 105.0);
-    o.c += float3(0.05, 0.09, 0.32) * exp(-dot(gl, gl)) * flick * (1.0 - 0.5 * far);
-
-    float3 f2 = Plume(float2(dot(e2, ax), dot(e2, ay)), 41.0, len, 3.7);
-    float3 f1 = Plume(float2(dot(e1, ax), dot(e1, ay)), 39.0, len, 0.0);
-    float a2 = saturate(max(f2.r, max(f2.g, f2.b)) * 1.3), a1 = saturate(max(f1.r, max(f1.g, f1.b)) * 1.3);
-    float3 sky = o.c;
-    float2 uv = q / JET_SIZE;
-    if (all(uv > 0.0) && all(uv < 1.0))
+    if (q.x < -300.0 || q.x > 1900.0 || q.y < -400.0 || q.y > 850.0) return;
+    float t = Time + seed * 7.3;
+    float puls = 0.90 + 0.10 * sin(t * 23.0) * sin(t * 7.1) + 0.16 * (vnoise(float2(t * 9.0, seed)) - 0.5);
+    // Flamme: Länge atmet, Rand flattert nach hinten zunehmend, Stoßwellen im Kern
+    float d = q.x - 700.0, k = saturate(d / 560.0);
+    float len = 1.0 + 0.16 * (vnoise(float2(t * 5.0, seed + 4.0)) - 0.5) * step(0.0, d);
+    float2 w = float2(q.x * 0.013 - t * 11.0, q.y * 0.030 + seed);
+    float2 f = float2(700.0 + d / len, q.y + (vnoise(w) - 0.5) * 34.0 * k + (vnoise(w * 2.3) - 0.5) * 14.0 * k);
+    float lod = Lod(px);
+    float2 T = float2(2048.0, 1024.0);
+    float glow = 0.0;
+    if (f.x > 500.0) glow = PartsTex.SampleLevel(Lin, float2(clamp(f.x, 2.0, 1490.0), clamp(f.y, 0.0, 428.0) + 450.0) / T, 6.5).a * saturate(1.0 - max(-q.y, q.y - 431.0) / 250.0);
+    c += float3(0.03, 0.13, 0.30) * glow * puls * 0.9;
+    if (q.x > 1.0 && q.x < 1498.0 && q.y > 1.0 && q.y < 429.0)
     {
-        float4 t = JetTex.SampleLevel(Lin, uv, Lod(texel));
-        float3 c = t.rgb;
-        float L = dot(c, float3(0.30, 0.59, 0.11));
-        c = c * (1.08 + 0.50 * saturate(1.0 - L * 3.0));          // Schatten öffnen
-        c = lerp(c, c * float3(1.0, 0.85, 0.78) + float3(0.040, 0.016, 0.006) * AB_DUSK * smoothstep(300.0, 460.0, q.y), 0.6);
-        // blaues Licht vom Strahl auf Heck und Leitwerk
-        c += float3(0.07, 0.10, 0.34) * smoothstep(900.0, 1230.0, q.x) * smoothstep(120.0, 380.0, q.y) * flick * (0.4 + 1.6 * L);
-        c = lerp(c, sky, far * 0.35);
-        o.c = lerp(o.c, c, t.a);
-        if (t.a > 0.4) o.kind = 1.0;
+        float4 b = PartsTex.SampleLevel(Lin, q / T, lod);
+        float heck = smoothstep(640.0, 760.0, q.x);
+        c = c * (1.0 - b.a) + b.rgb * lerp(1.0, puls + 0.08, heck);
+        sky *= 1.0 - b.a;
     }
-    o.c = o.c * (1.0 - a2) + f2;  if (a2 > 0.25) o.kind = 1.0;
-    o.c = o.c * (1.0 - a1) + f1;  if (a1 > 0.25) o.kind = 1.0;
+    if (f.x > 560.0 && f.x < 1498.0 && f.y > 1.0 && f.y < 429.0)
+    {
+        float4 b = PartsTex.SampleLevel(Lin, float2(f.x, f.y + 450.0) / T, lod);
+        float raute = 0.5 + 0.5 * cos((f.x - 700.0) / 13.5 - 0.6 * sin(t * 3.0));
+        float3 m = lerp(1.0, float3(0.50, 0.68, 1.0), (1.0 - raute) * 0.75 * smoothstep(720.0, 800.0, f.x) * exp(-max(f.x - 760.0, 0.0) / 420.0));
+        m *= puls + 0.45 * (fbm3(float2(f.x * 0.010 - t * 9.0, f.y * 0.022)) - 0.45) * k;
+        c = c * (1.0 - b.a) + b.rgb * m;
+        sky *= 1.0 - smoothstep(0.05, 0.4, b.a);
+    }
 }
 
-// Auspuffflamme
-float3 Puff(float2 q, float2 dir, float len, float r, float seed)
+// Fehlzündungen: unregelmäßige Stöße, dazwischen Ruhe
+float AbBurst(float t)
 {
-    float a = dot(q, dir), b = dot(q, float2(-dir.y, dir.x));
-    float k = a / len;
-    if (k < -0.1 || k > 1.5) return 0.0;
-    float n = fbm3(float2(a / r * 0.55 - Time * 6.0 + seed, b / r * 0.75 + seed * 2.0)) - 0.5;
-    float w = r * (0.42 + 1.05 * sin(saturate(k) * 2.5));      // schmal am Rohr, bauchig, hinten rund
-    float x = abs(b + n * 0.45 * k * r) / max(w, 0.02);
-    float v = saturate(1.22 - x * 1.05 - smoothstep(0.45, 1.20, k + n * 0.8) * 1.4 + n * 2.2 * k + n * 0.5) * smoothstep(-0.06, 0.02, k);
-    return lerp(float3(0.03, 0.26, 0.95), float3(0.80, 0.95, 1.00), smoothstep(0.62, 1.05, v)) * min(v * 1.05, 1.0);
+    float n = floor(t / 4.2), e = 0.0;
+    [unroll] for (int i = 0; i < 3; i++)
+    {
+        float2 r = float2(hash12(float2(n, i * 3.1 + 1.0)), hash12(float2(n, i * 5.7 + 9.0)));
+        float s = t - n * 4.2 - 0.25 - i * 1.05 - r.x * 0.5, dur = 0.30 + 0.75 * r.y;
+        e = max(e, step(0.22, frac(r.x * 7.7 + r.y * 3.3)) * smoothstep(0.0, 0.05, s) * (1.0 - smoothstep(dur * 0.45, dur, s)));
+    }
+    return e;
+}
+
+float3 AbPuff(float2 m, float2 o, float e, float cut, float lod)
+{
+    float2 d = m - o;
+    float len = 0.45 + 0.55 * e + 0.14 * (vnoise(float2(Time * 13.0, o.x)) - 0.5);
+    float far = saturate(-d.x / 200.0);
+    float2 s = o + d / max(len, 0.2);
+    float2 w = float2(m.x * 0.030 + Time * 12.0, m.y * 0.045);
+    s += (float2(vnoise(w), vnoise(w + 17.0)) - 0.5) * float2(26.0, 34.0) * (0.25 + far);
+    s.x = max(s.x, cut);
+    if (d.x < cut - o.x - 60.0 || s.x > o.x + 22.0 || s.y < 1622.0 || s.y > 1778.0) return 0.0;
+    return PartsTex.SampleLevel(Lin, (s - float2(600.0, 1600.0) + float2(1515.0, 0.0)) / float2(2048.0, 1024.0), lod).rgb
+        * (0.85 + 0.5 * vnoise(w * 0.7 + 3.0)) * smoothstep(0.0, 0.25, e) * smoothstep(cut - 6.0, cut + 16.0, s.x);
 }
 
 void Scene(float2 p, float2 cell, out float3 col, out float glyph)
 {
-    float H = CanvasSize.y;
-    float4 J = Jet / H, G = Ground / H, F = Far / H;           // links, oben, rechts, unten
-    bool car = G.z > G.x;
-    float cp = CellSize.y / H;
+    float4 J = Picture / CanvasSize.y;
+    float2 uv = (p - J.xy) / (J.zw - J.xy), m = uv * float2(4096.0, 2048.0);
+    float px = CellSize.y / CanvasSize.y / (J.w - J.y) * 2048.0;
+    float4 T = BaseTex.SampleLevel(Lin, clamp(uv, 0.0005, 0.9995), Lod(px));
+    float3 c = T.rgb;
+    float sky = smoothstep(0.70, 0.82, T.a), car = 1.0 - smoothstep(0.30, 0.42, T.a);
+    float j = hash12(cell + 0.5) - 0.5, h = saturate((0.665 - uv.y) / 0.66);
 
-    // Straßenbild füllt den unteren Bildschirm, Überstand wird beschnitten (oben weniger als unten)
-    float2 gs = float2(max(G.z - G.x, 0.01), max(G.w - G.y, 0.01));
-    float gu = max(gs.x / ROAD_SIZE.x, gs.y / ROAD_SIZE.y) * 1.14;    // Größe eines Bildpunkts
-    float2 go = G.xy - (ROAD_SIZE * gu - gs) * float2(0.42, 0.30);
-    float yh = car ? go.y + AB_HORIZON * ROAD_SIZE.y * gu : J.y + (J.w - J.y) * 0.87;
-
-    Pix o; o.kind = 0.0;
-    float star = 0.0;
-    if (p.y < yh) o.c = AbSky(p, cell, yh, car ? J.y : 0.0, star);
-    else { o.c = AbCity(p, cell, (p.y - yh) / max((car ? 0.5 : J.w - yh), 0.01)); o.kind = 2.0; }
-
-    if (car)
+    if (sky > 0.0)
     {
-        float2 q = (p - go) / gu, uv = q / ROAD_SIZE;
-        float k = smoothstep(0.02, AB_HORIZON * 0.85, uv.y);   // oben in den berechneten Himmel übergehen
-        if (k > 0.0)
+        float n = fbm(float2(m.x * 0.0011 - Time * 0.010, h * 15.0));      // feine Schleier ziehen langsam
+        c *= 1.0 - 0.22 * smoothstep(0.38, 0.72, n) * smoothstep(0.03, 0.16, h) * (1.0 - smoothstep(0.35, 0.75, h)) * sky;
+    }
+    else
+    {
+        const float fahrt = Time * 2.3;                                     // Leitlinien je Sekunde
+        float2 v = float2(m.x - 1762.0, m.y - 1358.0);                      // Fluchtpunkt der Straße
+        float a = v.y / max(-v.x, 1.0);
+        bool wand = v.x < -170.0 && a > 0.095 && a < 0.222;
+        if (m.y < 1530.0 && !wand && car < 0.5 && a < 0.110 && v.x < 0.0)   // Lichter der Stadt flimmern
+            c *= 0.80 + 0.32 * sin(Time * (1.2 + 3.0 * hash12(cell)) + 40.0 * hash12(cell + 5.0));
+        if (wand && car < 0.5)
         {
-            float3 c = RoadTex.SampleLevel(Lin, clamp(uv, 0.001, 0.999), Lod(cp / gu)).rgb;
-            float L = dot(c, float3(0.30, 0.59, 0.11));
-            c = c * (1.22 + 0.50 * saturate(1.0 - L * 2.5));    // Schatten öffnen: Karosserie bleibt lesbar
-            o.c = lerp(o.c, c, k);
-            if (k > 0.5) star = 0.0;
-            o.kind = uv.y > AB_HORIZON ? 1.0 : 0.0;
-            float3 f = Puff(q - float2(540.0, 664.0), normalize(float2(-1.0, 0.16)), 250.0, 36.0, 1.3)
-                     + Puff(q - float2(608.0, 667.0), normalize(float2(-1.0, 0.30)), 120.0, 25.0, 7.7);
-            o.c = o.c * (1.0 - saturate(max(f.r, max(f.g, f.b)))) + f;
-            float2 fg = (q - float2(440.0, 690.0)) / float2(230.0, 120.0);
-            o.c += float3(0.01, 0.07, 0.24) * exp(-dot(fg, fg));
+            float z = 1.0 / (0.0037 * (0.215 * -v.x - 12.0)), dz = z * z * 0.0037 * 0.215 * px * 0.8;
+            float lampe = pow(0.5 + 0.5 * cos(6.2832 * (z + fahrt) / 3.0), 2.0);
+            float fuge = abs(frac((z + fahrt) / 0.75) - 0.5) * 0.75;        // Plattenstöße
+            c *= lerp(1.0, 0.68 + 0.72 * lampe, saturate(1.2 - dz));
+            c *= 1.0 - 0.40 * (1.0 - smoothstep(0.0, 0.035 + dz, fuge)) * saturate(1.0 - dz * 2.5);
+        }
+        else if (car > 0.5)
+        {
+            float x = lerp(1720.0, 560.0, frac(fahrt / 3.0));               // Laternen wandern über den Lack
+            float g = exp(-pow((m.x - x - (m.y - 1550.0) * 0.4) / 150.0, 2.0));
+            float rot = step(c.g * 1.7, c.r), hell = smoothstep(0.10, 0.30, c.g);
+            c *= lerp(1.0, 0.62 + 1.25 * g, hell * (1.0 - rot));
+            c += float3(0.085, 0.060, 0.042) * g * (1.0 - hell) * smoothstep(1700.0, 1500.0, m.y);
+        }
+        else if (v.y > 14.0)
+        {
+            float z = 1.0 / (0.0037 * max(m.y - 1370.0, 6.0)), dz = z * z * 0.0037 * px;
+            float2 g = float2(v.x / v.y * 9.0, (z + fahrt) * 2.6);          // Asphalt läuft unter dem Auto durch
+            float n = vnoise(g) * 0.6 + vnoise(g * float2(2.7, 2.1) + 7.0) * 0.4;
+            c *= 1.0 + 0.75 * (n - 0.5) * saturate(1.3 - dz * 2.0) * smoothstep(14.0, 60.0, v.y);
+            float on = smoothstep(0.02 + dz * 0.5, 0.0, abs(frac(z + fahrt) - 0.5) - 0.20);
+            float y = m.y, x = y < 1433.0 ? lerp(1493.0, 1502.0, saturate((y - 1412.0) / 21.0))
+                             : y < 1453.0 ? lerp(1502.0, 1499.0, (y - 1433.0) / 20.0)
+                             : y < 1488.0 ? lerp(1499.0, 1475.0, (y - 1453.0) / 35.0) : 1475.0 - (y - 1488.0) * 1.15;
+            float b = max(px * 0.45, 2.0 + (y - 1412.0) * 0.07), cover = min(1.0, (2.5 + (y - 1412.0) * 0.07) / b);
+            if (y > 1412.0 && y < 1560.0) c = lerp(c, float3(0.86, 0.96, 0.98), on * cover * smoothstep(1420.0, 1445.0, y) * smoothstep(b * 1.25, b * 0.75, abs(m.x - x)));
+            if (y > 1800.0) c = lerp(c, float3(0.50, 0.46, 0.52), on * smoothstep(15.0, 9.0, abs(m.x - (1617.0 - (y - 1839.0) * 0.397))) * smoothstep(1800.0, 1850.0, y));
+        }
+        // Auspuffflammen und ihr Schein auf der Straße
+        if (m.x > 540.0 && m.x < 1140.0 && m.y > 1590.0)
+        {
+            float e = AbBurst(Time), l = Lod(px);
+            if (e > 0.0)
+            {
+                float3 f = max(AbPuff(m, float2(906.0, 1668.0), e, 640.0, l), AbPuff(m, float2(1012.0, 1672.0), e, 912.0, l));
+                c = c * (1.0 - saturate(f.b)) + f * 1.10;
+                if (m.y > 1780.0 && m.y < 1978.0 && m.x > 602.0 && m.x < 1128.0)
+                    c += PartsTex.SampleLevel(Lin, (m - float2(600.0, 1600.0) + float2(1515.0, 0.0)) / float2(2048.0, 1024.0), l).rgb * e * (0.8 + 0.4 * vnoise(float2(Time * 14.0, 2.0)));
+                float2 r = (m - float2(900.0, 1700.0)) / float2(170.0, 110.0);
+                c += float3(0.01, 0.07, 0.13) * e * exp(-dot(r, r));
+            }
         }
     }
 
-    // Zweiter Jet, klein in der Ferne auf dem Nachbarbildschirm
-    float3 was = o.c;
-    if (F.z > F.x)
-    {
-        float fu = min((F.z - F.x) / 1900.0, (F.w - F.y) / 1100.0) * 0.36;
-        float2 at = float2(lerp(F.x, F.z, 0.40), lerp(F.y, F.w, 0.30));
-        at.y += 6.0 * fu * sin(Time * 0.6 + 2.0);
-        float2 q = (p - at) / fu;
-        if (q.x > -60.0 && q.x < 2600.0 && q.y > -100.0 && q.y < 700.0) AbJet(q, cp / fu, 1050.0, 1.0, o);
-    }
-    // Jet: die Flamme läuft nach rechts aus
-    float2 js = float2(J.z - J.x, J.w - J.y);
-    float ju = min(js.x / 1960.0, js.y / 900.0);
-    float2 ja = float2(J.x + 0.040 * js.x, J.y + js.y * (car ? 0.50 : 0.43) - 270.0 * ju);
-    ja.y += 4.0 * ju * sin(Time * 0.7);
-    float2 jq = (p - ja) / ju;
-    if (jq.x > -60.0 && jq.x < 2600.0 && jq.y > -100.0 && jq.y < 700.0) AbJet(jq, cp / ju, 900.0, 0.0, o);
-    if (any(abs(o.c - was) > 0.05)) star = 0.0;
+    // Jets: groß links, klein in der Ferne rechts; beide schweben leicht
+    float2 q = (m - float2(1040.0, 560.0 + 6.0 * sin(Time * 0.7) + 2.0 * sin(Time * 1.9))) / 1.14667 + float2(750.0, 215.5);
+    AbJet(q, px / 1.14667, 0.0, c, sky);
+    q = mul(rot(0.0698), m - float2(3120.0, 640.0 + 5.0 * sin(Time * 0.55 + 2.0))) / 0.53333 + float2(750.0, 215.5);
+    AbJet(q, px / 0.53333, 1.0, c, sky);
 
-    // Licht in Zeichen übersetzen
-    float v = max(o.c.r, max(o.c.g, o.c.b));
-    float3 hue = o.c / max(v, 1e-3);
-    float j = hash12(cell + 0.5) - 0.5;
-    if (star > 0.05) { col = float3(0.75, 0.85, 1.0) * star; glyph = pick(RAMP2, star * 0.8); return; }
-    if (o.kind > 1.5)
+    float v1 = max(c.r, max(c.g, c.b)), L = dot(c, float3(0.2126, 0.7152, 0.0722)) * 0.6 + v1 * 0.4;
+    float r0 = hash12(cell * 1.7);
+    float star = step(0.9965, hash12(cell + 11.0)) * smoothstep(0.45, 0.85, h) * (0.35 + 0.65 * r0) * (0.75 + 0.25 * sin(Time * (0.6 + r0) + r0 * 50.0));
+    if (star > 0.05 && L < 0.2 && sky > 0.9) { col = float3(0.75, 0.85, 1.0) * star; glyph = pick(RAMP2, star * 0.8); return; }
+    if (sky > 0.5)
     {
-        if (v < 0.13) { col = o.c; glyph = v > 0.05 ? RAMP0.x : 0.0; return; }
-        col = hue * (0.30 + 0.95 * v); glyph = pick(RAMP2, v); return;
+        float s = v1 * 1.35 + j * 0.14;                                     // weiche Übergänge statt Stufen
+        if (s < 0.03) { col = c * 0.8; glyph = 0.0; return; }
+        glyph = pick(RAMP0, s); col = c * 1.75 + c / max(v1, 1e-3) * 0.03; return;
     }
-    if (o.kind > 0.5)
-    {
-        float L = dot(o.c, float3(0.2126, 0.7152, 0.0722)) * 0.6 + v * 0.4;
-        glyph = pick(RAMP1, pow(saturate(L * 1.15), 0.72) + 0.04 + j * 0.05);
-        col = o.c * 1.70 + 0.006; return;
-    }
-    float s = v * 1.35 + j * 0.14;                             // weiche Übergänge statt Stufen
-    if (s < 0.03) { col = o.c * 0.8; glyph = 0.0; return; }
-    glyph = pick(RAMP0, s);
-    col = o.c * 1.75 + hue * 0.03;
+    c *= 1.0 + 0.45 * saturate(1.0 - L * 2.5);
+    if (L < 0.012) { col = c; glyph = 0.0; return; }
+    glyph = pick(RAMP1, pow(saturate(L * 1.05), 0.74) + 0.02 + j * (0.05 + 0.10 * saturate(1.0 - L * 4.0)));
+    col = c * 1.75 + 0.004;
 }
 #endif
 

@@ -6,7 +6,8 @@ namespace AsciiWallpaper;
 internal enum MonitorMode { Span = 0, PerMonitor = 1, PrimaryOnly = 2 }
 
 /// <summary>Ein Motiv mit seinen Zeichensätzen (je von dünn nach dicht).</summary>
-internal sealed record SceneInfo(int Id, string Name, string[] Ramps, bool Video = false)
+/// <param name="Imported">Die Bilder stecken nicht in der App, sondern in einer importierten .motiv-Datei.</param>
+internal sealed record SceneInfo(int Id, string Name, string[] Ramps, bool Video = false, bool Imported = false)
 {
     /// <summary>Alle Zeichen hintereinander; Stelle 0 ist immer das Leerzeichen.</summary>
     public string Atlas => " " + string.Concat(Ramps);
@@ -30,7 +31,8 @@ internal sealed record SceneInfo(int Id, string Name, string[] Ramps, bool Video
 
 internal static class Scenes
 {
-    public static readonly SceneInfo[] All =
+    /// <summary>Motive, die fertig in der App stecken.</summary>
+    static readonly SceneInfo[] BuiltIn =
     {
         //                       Wasser, Schaum,        Sand, Funkeln     – aus dem Strandvideo
         new(0, "Brandung",   new[] { "-=~+",  ".:~+*ox%#08@",  ".:,'", "*+o'" }, Video: true),
@@ -39,6 +41,21 @@ internal static class Scenes
         // Miami Vice: Himmel/Wasser, Skyline, Silhouetten und Lichtreflexe
         new(4, "Miami Vice", new[] { "-=~+", ".:~+*ox%#08@", ".:,'", "*+o'" }, Video: true),
     };
+
+    /// <summary>Motive, für die die App nur die Bewegung mitbringt; die Bilder kommen per Import dazu.</summary>
+    public static readonly SceneInfo[] Importable =
+    {
+        // Afterburner: Himmel, Straße/Auto/Jet, Sterne
+        new(5, "Afterburner", new[] { ".:~+*ox", ".:~+*ox%#08@", ".+*o" }, Imported: true),
+    };
+
+    /// <summary>Alle Motive, die auf diesem PC laufen können.</summary>
+    public static SceneInfo[] All { get; private set; } = Available();
+
+    static SceneInfo[] Available() => BuiltIn.Concat(Importable.Where(s => Motif.Exists(s.Id))).ToArray();
+
+    /// <summary>Nach einem Import oder dem Entfernen eines Motivs.</summary>
+    public static void Refresh() => All = Available();
 
     public static SceneInfo Get(int id) => All.FirstOrDefault(s => s.Id == id) ?? All[0];
 }
