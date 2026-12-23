@@ -25,11 +25,13 @@ internal sealed record ClockSettings
     public double DayY { get; set; } = 6;
     /// <summary>Bildschirm (MonitorInfo.Key), leer = automatisch.</summary>
     public string Screen { get; set; } = "";
-    public bool Black { get; set; }
+    public bool Black { get; set; }                // Uhrzeit
     public int Opacity { get; set; } = 90;
+    public bool? DayBlack { get; set; }            // Wochentag; null = wie die Uhrzeit
+    public int? DayOpacity { get; set; }
     public bool English { get; set; }
 
-    public const int MinSize = 5, MaxSize = 63, MaxSpacing = 20;
+    public const int MinSize = 5, MaxSize = 63, MaxSpacing = 20, MinOpacity = 10;
     /// <summary>Gröbere Zeichen machen die Uhr riesig; solange sie an ist, gilt höchstens diese Zeichengröße.</summary>
     public const int MaxCell = 13;
 
@@ -47,15 +49,20 @@ internal sealed record ClockSettings
         Y = Percent(Y, 12),
         DayX = Percent(DayX, 50),
         DayY = Percent(DayY, 6),
-        Opacity = Math.Clamp(Opacity, 20, 100),
+        Opacity = Math.Clamp(Opacity, MinOpacity, 100),
+        DayBlack = DayBlack ?? Black,
+        DayOpacity = Math.Clamp(DayOpacity ?? Opacity, MinOpacity, 100),
     };
+
+    /// <summary>Deckkraft (0 bis 1) und schwarz: erst Uhrzeit, dann Wochentag, so wie der Shader es erwartet.</summary>
+    public Vector4 ShaderLook => new(Opacity / 100f, Black ? 1 : 0, (DayOpacity ?? Opacity) / 100f, DayBlack ?? Black ? 1 : 0);
 
     static double Percent(double v, double def) => double.IsFinite(v) ? Math.Clamp(v, 0, 100) : def;
 
     /// <summary>
     /// Vorgabe aus motiv.json, alles darin ist freiwillig:
     /// "uhr": {"an":true,"x":90,"y":10,"tag":7,"zeit":14,"schwarz":false,"deckkraft":90,"sprache":"en"}
-    /// und für einen eigenen Platz des Wochentags "getrennt":true,"tagX":90,"tagY":5
+    /// und für den Wochentag allein "getrennt":true,"tagX":90,"tagY":5,"tagSchwarz":true,"tagDeckkraft":50
     /// </summary>
     public static ClockSettings FromMotif(JsonElement e)
     {
@@ -74,6 +81,8 @@ internal sealed record ClockSettings
             TimeSize = (int)Num("zeit", d.TimeSize),
             Black = Flag("schwarz", d.Black),
             Opacity = (int)Num("deckkraft", d.Opacity),
+            DayBlack = e.TryGetProperty("tagSchwarz", out var db) ? db.GetBoolean() : null,
+            DayOpacity = e.TryGetProperty("tagDeckkraft", out var dd) ? (int)dd.GetDouble() : null,
             English = e.TryGetProperty("sprache", out var s) && s.GetString() == "en",
         }).Checked();
     }
@@ -170,6 +179,16 @@ internal sealed record ClockLine(CellMask? Mask, int Size, int Min, int Max, int
 /// <summary>Fertige Uhr: Bild und Lage im Zeichenraster der Gesamtfläche (Mask = null: nichts anzuzeigen).</summary>
 internal sealed record ClockLayout(CellMask? Mask, Rectangle Box, ClockLine Day, Rectangle DayBox, ClockLine Time, Rectangle TimeBox)
 {
+    /// <summary>Gehört diese Zelle von Mask zum Wochentag? Wo sich beide überdecken, zählt die kräftigere Schrift.</summary>
+    public bool IsDay(int i)
+    {
+        if (Mask == null || Day.Mask == null) return false;
+        int x = Box.X + i % Mask.W - DayBox.X, y = Box.Y + i / Mask.W - DayBox.Y;
+        if (x < 0 || y < 0 || x >= Day.Mask.W || y >= Day.Mask.H) return false;
+        int v = Day.Mask.Data[y * Day.Mask.W + x];
+        return v > 0 && v == Mask.Data[i];
+    }
+
     /// <summary>Lage für den Shader.</summary>
     public Vector4 ShaderBox => Mask == null ? Vector4.Zero : new Vector4(Box.X, Box.Y, Box.Width, Box.Height);
 }

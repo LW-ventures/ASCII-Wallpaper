@@ -25,7 +25,7 @@ internal struct FrameParams
     public Vector3 Pad;
     public Vector4 Dock;   // Steg: links, oben, rechts, unten (Pixel der Gesamtfläche); 0 = kein Steg
     public Vector4 Picture; // Motiv aus Bildern: Lage des Grundbilds (Pixel der Gesamtfläche)
-    public Vector4 ClockBox, ClockLook;   // Uhr: Lage im Zeichenraster (Breite 0 = keine); Deckkraft, schwarz
+    public Vector4 ClockBox, ClockLook;   // Uhr: Lage im Zeichenraster (Breite 0 = keine); Deckkraft und schwarz für Uhrzeit, dann Wochentag
 }
 
 /// <summary>Ein Fenster (oder ein Offscreen-Bild), in das gezeichnet wird.</summary>
@@ -87,8 +87,7 @@ internal sealed class Gpu : IDisposable
 
     ID3D11Texture2D? _clock;                         // Uhr: ein Bildpunkt je Zeichenzelle
     ID3D11ShaderResourceView? _clockSrv;
-    /// <summary>Was gerade als Uhr auf der Grafikkarte liegt.</summary>
-    public CellMask? ClockMask { get; private set; }
+    ClockLayout? _clockLayout;                       // was gerade als Uhr auf der Grafikkarte liegt
 
     /// <summary>Zum Ausprobieren: Shader aus einer Datei statt aus der Anwendung.</summary>
     public static string? SourceOverride;
@@ -325,16 +324,18 @@ internal sealed class Gpu : IDisposable
 
     // ------------------------------------------------------------ Uhr
 
-    public void SetClock(CellMask? m)
+    public void SetClock(ClockLayout? layout)
     {
-        if (ReferenceEquals(m, ClockMask)) return;
+        if (ReferenceEquals(layout, _clockLayout)) return;
         _clockSrv?.Dispose(); _clockSrv = null;
         _clock?.Dispose(); _clock = null;
-        ClockMask = m;
-        if (m == null) return;
-        var desc = new Texture2DDescription(Format.R8_UNorm, (uint)m.W, (uint)m.H, 1, 1, BindFlags.ShaderResource, ResourceUsage.Immutable);
-        var handle = GCHandle.Alloc(m.Data, GCHandleType.Pinned);
-        try { _clock = Device.CreateTexture2D(desc, new[] { new SubresourceData(handle.AddrOfPinnedObject(), (uint)m.W) }); }
+        _clockLayout = layout;
+        if (layout?.Mask is not { } m) return;
+        var data = new byte[m.Data.Length * 2];          // je Zelle: Schrift, gehört zum Wochentag
+        for (int i = 0; i < m.Data.Length; i++) { data[2 * i] = m.Data[i]; data[2 * i + 1] = layout.IsDay(i) ? (byte)255 : (byte)0; }
+        var desc = new Texture2DDescription(Format.R8G8_UNorm, (uint)m.W, (uint)m.H, 1, 1, BindFlags.ShaderResource, ResourceUsage.Immutable);
+        var handle = GCHandle.Alloc(data, GCHandleType.Pinned);
+        try { _clock = Device.CreateTexture2D(desc, new[] { new SubresourceData(handle.AddrOfPinnedObject(), (uint)m.W * 2) }); }
         finally { handle.Free(); }
         _clockSrv = Device.CreateShaderResourceView(_clock);
     }

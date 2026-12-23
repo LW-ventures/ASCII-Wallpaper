@@ -194,8 +194,8 @@ internal sealed class Renderer : IDisposable
             try { _layout = ClockFace.Compose(c, day, time, t.Spec.Offset, t.Width, t.Height, cw, ch); }
             catch (Exception ex) { Log.Error("Uhr", ex); _layout = null; }     // lieber keine Uhr als kein Hintergrund
         }
-        _gpu!.SetClock(_layout?.Mask);
-        return (_layout?.ShaderBox ?? default, new System.Numerics.Vector4(c.Opacity / 100f, c.Black ? 1 : 0, 0, 0));
+        _gpu!.SetClock(_layout);
+        return (_layout?.ShaderBox ?? default, c.ShaderLook);
     }
 
     void TakeShot(Target t, SceneInfo scene, int cw, int ch)

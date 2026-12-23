@@ -223,6 +223,8 @@ internal sealed class WebSettingsForm : Form, ISettingsWindow
                 case "screen": c.Screen = p.Value.GetString() ?? ""; break;
                 case "black": c.Black = p.Value.GetBoolean(); break;
                 case "opacity": c.Opacity = p.Value.GetInt32(); break;
+                case "dayBlack": c.DayBlack = p.Value.GetBoolean(); break;
+                case "dayOpacity": c.DayOpacity = p.Value.GetInt32(); break;
                 case "english": c.English = p.Value.GetBoolean(); break;
             }
         if (c.Split && !old.Split)
@@ -267,35 +269,37 @@ internal sealed class WebSettingsForm : Form, ISettingsWindow
         if (_s.ClockFor(scene) is not { } c) return null;
         var l = LayoutOf(c, out var it, out int cw, out int ch);
         // Teile, die sich einzeln ziehen lassen: x/y heißen so wie die Felder, die dabei geändert werden
-        object Part(string x, string y, CellMask mask, Rectangle box)
+        object Part(string x, string y, CellMask mask, Rectangle box, Func<int, bool> isDay)
         {
             var (cx, cy) = Center(box, it, cw, ch);
-            return new { x, y, cx, cy, w = 100.0 * mask.W * cw / it.Screen.Width, h = 100.0 * mask.H * ch / it.Screen.Height, img = MaskImage(mask, c.Black) };
+            return new { x, y, cx, cy, w = 100.0 * mask.W * cw / it.Screen.Width, h = 100.0 * mask.H * ch / it.Screen.Height, img = MaskImage(mask, isDay, c) };
         }
         var parts = new List<object>();
-        if (!c.Split) { if (l.Mask != null) parts.Add(Part("x", "y", l.Mask, l.Box)); }
+        if (!c.Split) { if (l.Mask != null) parts.Add(Part("x", "y", l.Mask, l.Box, l.IsDay)); }
         else
         {
-            if (l.Day.Mask != null) parts.Add(Part("dayX", "dayY", l.Day.Mask, l.DayBox));
-            if (l.Time.Mask != null) parts.Add(Part("x", "y", l.Time.Mask, l.TimeBox));
+            if (l.Day.Mask != null) parts.Add(Part("dayX", "dayY", l.Day.Mask, l.DayBox, _ => true));
+            if (l.Time.Mask != null) parts.Add(Part("x", "y", l.Time.Mask, l.TimeBox, _ => false));
         }
         return new
         {
             on = c.On, day = c.Day, time = c.Time, daySize = l.Day.Size, timeSize = l.Time.Size, daySpacing = c.DaySpacing, timeSpacing = c.TimeSpacing,
-            dayFont = c.DayFont, timeFont = c.TimeFont, split = c.Split, screen = c.Screen, black = c.Black, opacity = c.Opacity, english = c.English,
+            dayFont = c.DayFont, timeFont = c.TimeFont, split = c.Split, screen = c.Screen, black = c.Black, opacity = c.Opacity, dayBlack = c.DayBlack ?? c.Black, dayOpacity = c.DayOpacity ?? c.Opacity, english = c.English,
             daySizes = new { min = l.Day.Min, max = l.Day.Max, step = l.Day.Step },
             timeSizes = new { min = l.Time.Min, max = l.Time.Max, step = l.Time.Step },
             parts, aspect = it.Screen.Width / (double)it.Screen.Height,
         };
     }
 
-    static string MaskImage(CellMask m, bool black)
+    static string MaskImage(CellMask m, Func<int, bool> isDay, ClockSettings c)
     {
         using var bmp = new Bitmap(m.W, m.H, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
-        int v = black ? 0 : 255;
-        for (int y = 0; y < m.H; y++)
-            for (int x = 0; x < m.W; x++)
-                bmp.SetPixel(x, y, Color.FromArgb(m.Data[y * m.W + x], v, v, v));
+        for (int i = 0; i < m.Data.Length; i++)
+        {
+            bool day = isDay(i);
+            int v = (day ? c.DayBlack ?? c.Black : c.Black) ? 0 : 255, opacity = day ? c.DayOpacity ?? c.Opacity : c.Opacity;
+            bmp.SetPixel(i % m.W, i / m.W, Color.FromArgb(m.Data[i] * opacity / 100, v, v, v));
+        }
         return DataUrl(bmp, System.Drawing.Imaging.ImageFormat.Png, "image/png");
     }
 

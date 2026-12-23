@@ -227,7 +227,8 @@ const SLIDERS = {
   timeSize:    { n: 'Größe Uhrzeit', d: 'Höhe in Zeichen, jede Stufe ist sichtbar größer', min: 5, max: 63, u: ' hoch', ic: '\uE8E9' },
   daySpacing:  { n: 'Abstand Wochentag', d: 'Zusätzlicher Platz zwischen den Buchstaben', min: 0, max: 20, u: '', zero: 'normal', ic: '\uE8AB' },
   timeSpacing: { n: 'Abstand Uhrzeit', d: 'Zusätzlicher Platz zwischen den Ziffern', min: 0, max: 20, u: '', zero: 'normal', ic: '\uE8AB' },
-  opacity:     { n: 'Deckkraft', d: 'Weniger lässt das Bild durchscheinen', min: 20, max: 100, u: ' %', ic: '\uE706' },
+  dayOpacity:  { n: 'Deckkraft Wochentag', d: 'Weniger lässt das Bild durchscheinen', min: 10, max: 100, u: ' %', ic: '\uE706' },
+  opacity:     { n: 'Deckkraft Uhrzeit', d: 'Weniger lässt das Bild durchscheinen', min: 10, max: 100, u: ' %', ic: '\uE706' },
   dockX:  { n: 'Steg links/rechts', min: 0, max: 100, u: ' %', ic: '\uE8AB' },
   dockY:  { n: 'Steg oben/unten', min: 0, max: 100, u: ' %', ic: '\uE8CB' },
   dockW:  { n: 'Steg-Breite', min: 5, max: 100, u: ' %', ic: '\uE740' },
@@ -236,7 +237,8 @@ const SLIDERS = {
 const OPTS = {
   mode: { n: 'Aufteilung', d: 'Wie das Bild auf die Bildschirme kommt', ic: '\uE7F4', items: [[0, 'Spannen'], [1, 'Je Bildschirm'], [2, 'Nur Haupt']] },
   fps:  { n: 'Bildrate', d: 'Mehr Bilder kosten mehr Grafikleistung', ic: '\uE714', items: [[24, '24'], [30, '30'], [60, '60']] },
-  black: { n: 'Farbe', ic: '\uE790', items: [[false, 'Weiß'], [true, 'Schwarz']] },
+  dayBlack: { n: 'Farbe Wochentag', ic: '\uE790', items: [[false, 'Weiß'], [true, 'Schwarz']] },
+  black: { n: 'Farbe Uhrzeit', ic: '\uE790', items: [[false, 'Weiß'], [true, 'Schwarz']] },
   english: { n: 'Sprache des Wochentags', ic: '\uE774', items: [[false, 'Deutsch'], [true, 'Englisch']] },
   look: { n: 'Aussehen', d: 'Aussehen dieses Fensters', ic: '\uE771', items: [['terminal', 'Terminal'], ['windows', 'Windows 11']] },
 };
@@ -434,7 +436,7 @@ function clockPad() {
     parts.forEach((p, n) => {
       const img = pad.children[n];
       if (img._p && img._p !== p && pad._busy()) { p.cx = clamp(img._p.cx, p.w); p.cy = clamp(img._p.cy, p.h); }   // wird gerade gezogen
-      img._p = p; img.style.opacity = c.opacity / 100;
+      img._p = p;
       if (img.src !== p.img) img.src = p.img;
       place(img, p);
     });
@@ -456,7 +458,7 @@ function showClock(st) {
   R.cell._max(max, st.cell); R.cellHint.style.display = max < 32 ? '' : 'none';
   if (!c) return;
   R.clockOn._set(c.on); R.pad._set(c);
-  for (const k of ['day', 'time', 'split', 'daySpacing', 'timeSpacing', 'opacity', 'black', 'english']) R[k]._set(c[k]);
+  for (const k of ['day', 'time', 'split', 'daySpacing', 'timeSpacing', 'dayOpacity', 'dayBlack', 'opacity', 'black', 'english']) R[k]._set(c[k]);
   for (const l of ['day', 'time']) if (c[l + 'Sizes']) R[l + 'Size']._range(c[l + 'Sizes'], c[l + 'Size']);
   R.dayFont._set(st); R.timeFont._set(st);
   const list = st.screens || [];
@@ -509,13 +511,15 @@ function build() {
   for (const [l, name] of [['day', 'Wochentag'], ['time', 'Uhrzeit']]) {
     R[l] = check(l, clockKey(l)); R[l + 'Font'] = fontPick(l, name);
     for (const k of [l + 'Size', l + 'Spacing']) R[k] = slider(k, clockKey(k));
-    R[l + 'More'] = fold(R[l + 'Font'], R[l + 'Size'], R[l + 'Spacing'], ...(l === 'day' ? [R.english] : []));
+    const color = l === 'day' ? 'dayBlack' : 'black', opacity = l === 'day' ? 'dayOpacity' : 'opacity';
+    R[color] = opts(color, clockKey(color)); R[opacity] = slider(opacity, clockKey(opacity));
+    R[l + 'More'] = fold(R[l + 'Font'], R[l + 'Size'], R[l + 'Spacing'], R[color], R[opacity], ...(l === 'day' ? [R.english] : []));
     lines.push(R[l], R[l + 'More']);
   }
   R.splitMore = fold(R.split = check('split', clockKey('split')));
   const all = el('div');
   R.clockMore = fold(all);
-  all.append(R.pad = clockPad(), R.padHint, R.splitMore, R.clockScreen, ...lines, R.black = opts('black', clockKey('black')), R.opacity = slider('opacity', clockKey('opacity')));
+  all.append(R.pad = clockPad(), R.padHint, R.splitMore, R.clockScreen, ...lines);
   R.clockBox.append(R.clockOn = check('clockOn', clockKey('on')), R.clockMore);
   const cb = el('div', 'btns'), cr = el('button', 'btn', 'Uhr auf Vorgabe zurücksetzen');
   cr.type = 'button'; cr.onclick = () => send({ t: 'clockReset' }); cb.append(cr); all.append(cb);
@@ -634,7 +638,7 @@ function demo(m) {
     // ?stack: Bildschirme übereinander
     screens: new URLSearchParams(location.search).has('stack') ? [{ key: 'a', w: 2880, h: 1800, primary: true, auto: 16, inches: 0, shift: 0, side: 0 }, { key: 'b', w: 1920, h: 1080, primary: false, stacked: true, auto: 0, inches: 27, shift: -142, side: 0 }] : [{ key: 'a', w: 2560, h: 1440, primary: true, auto: 27, inches: 0, shift: 0 }, { key: 'b', w: 3840, h: 2160, primary: false, auto: 0, inches: 15.6, shift: 40 }], look: new URLSearchParams(location.search).get('look') || 'terminal', autostart: true, pauseFull: true, pauseMax: false, autoUpdate: true,
     cellMax: 13, fonts: [{ id: 'lampe', name: 'Lämpchen', letters: true, digits: true }, { id: 'datei:x.ttf', name: 'Beispiel <b>', letters: true, digits: false, imported: true }],
-    clock: { on: true, day: true, time: true, daySize: 7, timeSize: 14, daySpacing: 0, timeSpacing: 2, dayFont: 'datei:x.ttf', timeFont: 'lampe', split: true, screen: '', black: false, opacity: 90, english: true, aspect: 16 / 9,
+    clock: { on: true, day: true, time: true, daySize: 7, timeSize: 14, daySpacing: 0, timeSpacing: 2, dayFont: 'datei:x.ttf', timeFont: 'lampe', split: true, screen: '', black: false, opacity: 90, dayBlack: true, dayOpacity: 50, english: true, aspect: 16 / 9,
       daySizes: { min: 5, max: 41, step: 1 }, timeSizes: { min: 7, max: 56, step: 7 },
       parts: [[88, 5, 14, 3, 'dayX', 'dayY'], [40, 60, 18, 8, 'x', 'y']].map(([cx, cy, w, h, x, y]) => ({ cx, cy, w, h, x, y, img: 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 9" preserveAspectRatio="none"><path fill="#fff" d="M1 1h14v2H1zM4 5h3v3H4zM9 5h3v3H9z"/></svg>') })) },
     version: '1.3.0', monitors: '2 Bildschirme nebeneinander, zusammen 5120 × 1440', update: 'aktuell', updateOk: true,

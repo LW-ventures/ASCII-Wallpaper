@@ -187,6 +187,20 @@ internal static class Program
                 await Task.Delay(1000);
                 using var apart = Grab("lauf-3b-pause-getrennt.png");
                 Check($"Wochentag und Uhrzeit getrennt ({Diff(moved, apart)} Punkte)", Diff(moved, apart) > 200);
+                s.Clocks[scene] = s.Clocks[scene] with { DayBlack = true, DayOpacity = 60 }; renderer.Apply(s);
+                await Task.Delay(1000);
+                using var tinted = Grab("lauf-3c-tag-schwarz.png");
+                // der Wochentag steht oben, die Uhrzeit unten
+                int Half(int from, int to)
+                {
+                    int n = 0;
+                    for (int y = from; y < to; y += 2)
+                        for (int x = 0; x < apart.Width; x += 2)
+                            if (Math.Abs(apart.GetPixel(x, y).G - tinted.GetPixel(x, y).G) > 40) n++;
+                    return n;
+                }
+                int upper = Half(0, apart.Height / 2), lower = Half(apart.Height / 2, apart.Height);
+                Check($"Farbe des Wochentags ändert nur den Wochentag ({upper} Punkte oben, {lower} unten)", upper > 200 && lower == 0);
                 var fonts = ClockFonts.All();
                 Check($"vier Schriften dabei ({string.Join(", ", fonts.Select(f => f.Name))})", fonts.Count(f => !f.Imported && f.Letters && f.Digits) == 4);
                 foreach (var f in fonts)
@@ -376,9 +390,9 @@ internal static class Program
                 var c = clockFile.Length > 0 ? System.Text.Json.JsonSerializer.Deserialize<ClockSettings>(File.ReadAllText(clockFile))!.Checked() : info.Clock ?? new ClockSettings();
                 var (day, clockTime) = ClockFace.Text(c, DateTime.Parse(clockAt, inv));
                 var layout = ClockFace.Compose(c, day, clockTime, spec.Offset, w, h, cw, ch);
-                gpu.SetClock(layout.Mask);
+                gpu.SetClock(layout);
                 clockBox = layout.ShaderBox;
-                clockLook = new Vector4(c.Opacity / 100f, c.Black ? 1 : 0, 0, 0);
+                clockLook = c.ShaderLook;
             }
             VideoClip? clip = info.Video ? VideoClip.Load(Arg("--video", "") is { Length: > 0 } vp ? vp : VideoAsset.Path) : null;
             for (int f = 0; f < frames; f++)
