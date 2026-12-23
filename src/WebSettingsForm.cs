@@ -137,7 +137,7 @@ internal sealed class WebSettingsForm : Form, ISettingsWindow
                 case "import": BeginInvoke(() => _importMotif(this)); break;
                 case "remove": int id = m.GetProperty("id").GetInt32(); BeginInvoke(() => _removeMotif(this, id)); break;
                 case "clock": SetClock(m.GetProperty("v")); break;
-                case "clockReset": _s.Clocks.Remove(_s.Scene); ClockChanged(); PushState(); break;
+                case "clockReset": ResetClock(); break;
                 case "shot": SendShot(); break;
                 case "fontImport": string line = m.GetProperty("line").GetString() ?? ""; BeginInvoke(() => ImportFont(line)); break;
                 case "fontRemove": string font = m.GetProperty("id").GetString() ?? ""; BeginInvoke(() => RemoveFont(font)); break;
@@ -236,6 +236,16 @@ internal sealed class WebSettingsForm : Form, ISettingsWindow
         }
         _s.Clocks[_s.Scene] = c.Checked();
         ClockChanged();
+    }
+
+    /// <summary>Uhr dieses Motivs auf seine Vorgabe setzen; an oder aus bleibt sie dabei, wie sie ist.</summary>
+    void ResetClock()
+    {
+        var scene = Scenes.Get(_s.Scene);
+        if (scene.Clock is not { } preset || _s.ClockFor(scene) is not { } now) return;
+        _s.Clocks[_s.Scene] = (preset with { On = now.On }).Checked();
+        ClockChanged();
+        PushState();
     }
 
     /// <summary>Die Uhr so, wie sie gerade auf ihrem Bildschirm steht.</summary>

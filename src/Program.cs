@@ -227,6 +227,31 @@ internal static class Program
                 await Task.Delay(1000);
                 using var gone = Grab("lauf-5-pause-aus.png");
                 Check($"Uhr verschwindet bei Pause ({Diff(off, gone)} Punkte)", Diff(off, gone) < 50);
+                // Motiv wechseln und zurück: jedes behält seine eigene Uhr, auch über einen Neustart
+                var own = c with { Time = false, Split = true, DayX = 30, DayY = 40, DaySize = 21, DayBlack = false, DayOpacity = 80 };
+                s.Clocks[scene] = own; renderer.Apply(s);
+                await Task.Delay(1000);
+                using var mine = Grab("lauf-5b-eigene-uhr.png");
+                s.Scene = 0;
+                Check("Brandung bringt eine Uhr mit, die erst einmal aus ist", s.ClockFor(Scenes.Get(0)) is { On: false });
+                renderer.Apply(s);
+                await Task.Delay(6000);
+                using var beach = Grab("lauf-5c-brandung-ohne-uhr.png");
+                using var black = new Bitmap(beach.Width, beach.Height);
+                Check($"Brandung erscheint auch bei Pause ({Diff(black, beach)} Punkte)", Diff(black, beach) > 200);
+                s.Clocks[0] = s.ClockFor(Scenes.Get(0))! with { On = true, X = 80, Y = 80 }; renderer.Apply(s);
+                await Task.Delay(1000);
+                using var beachClock = Grab("lauf-5d-brandung-mit-uhr.png");
+                Check($"Brandung zeigt ihre eigene Uhr ({Diff(beach, beachClock)} Punkte)", Diff(beach, beachClock) > 50);
+                s.Clocks[0] = s.Clocks[0] with { On = false };
+                s = System.Text.Json.JsonSerializer.Deserialize<AppSettings>(System.Text.Json.JsonSerializer.Serialize(s))!;     // wie nach einem Neustart
+                s.Scene = scene;
+                Check("Einstellungen der Uhr sind nach dem Wechsel unverändert", s.ClockFor(Scenes.Get(scene)) == own);
+                renderer.Apply(s);
+                await Task.Delay(2500);
+                using var back = Grab("lauf-5e-zurück.png");
+                Check($"Uhr steht nach dem Wechsel wieder am selben Platz ({Diff(mine, back)} Punkte)", Diff(mine, back) < 50);
+                Check("Koi-Teich hat keine Uhr", Scenes.Get(3).Clock == null);
                 s.Clocks[scene] = c; renderer.Apply(s);
                 renderer.GlobalPause = false;
                 await Task.Delay(1500);

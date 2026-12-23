@@ -55,6 +55,7 @@ internal sealed record ClockSettings
     };
 
     /// <summary>Deckkraft (0 bis 1) und schwarz: erst Uhrzeit, dann Wochentag, so wie der Shader es erwartet.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
     public Vector4 ShaderLook => new(Opacity / 100f, Black ? 1 : 0, (DayOpacity ?? Opacity) / 100f, DayBlack ?? Black ? 1 : 0);
 
     static double Percent(double v, double def) => double.IsFinite(v) ? Math.Clamp(v, 0, 100) : def;
