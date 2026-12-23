@@ -45,6 +45,11 @@ section { scroll-margin-top: 12px; }
 .btn { all: unset; cursor: pointer; white-space: nowrap; }
 body[data-look] .btns.mb { margin: 12px 0 14px; }
 .btn:active { transform: translateY(1px); }
+.pad { position: relative; overflow: hidden; background: #101a2a center / cover; touch-action: none; margin: 4px 0 6px; max-width: 560px; }
+.pad .clk { position: absolute; cursor: grab; padding: 0; image-rendering: pixelated; outline: 1px dashed transparent; outline-offset: 4px; }
+.pad .clk:hover, .pad .clk:focus-visible { outline-color: #9fb4b0; }
+.pad.drag, .pad.drag .clk { cursor: grabbing; }
+.pad.drag .clk { outline-color: #fff; }
 @media (prefers-reduced-motion: reduce) { main { scroll-behavior: auto; } * { transition: none !important; } }
 
 /* ============================== TERMINAL ============================== */
@@ -108,6 +113,7 @@ body[data-look="terminal"] .pool .hint { padding: 4px 0 2px; }
 body[data-look="terminal"] .pool .warn { color: #e0a85c; }
 body[data-look="terminal"] .pool .warn::before { content: "! "; color: #e0a85c; }
 body[data-look="terminal"] .hint::before { content: "# "; color: var(--faint); }
+body[data-look="terminal"] .pad { border: 1px solid var(--line); }
 body[data-look="terminal"] .btns { gap: 10px; margin-top: 14px; }
 body[data-look="terminal"] .btn { padding: 5px 14px; border: 1px solid #2a3633; color: var(--txt); text-transform: lowercase; }
 body[data-look="terminal"] .btn:hover { border-color: var(--acc); color: var(--acc); }
@@ -175,6 +181,7 @@ body[data-look="windows"] .pool .row { margin-left: 0; padding-left: 52px; min-h
 body[data-look="windows"] .pool .row .ic { display: none; }
 body[data-look="windows"] .pool .hint { padding: 10px 2px 6px 52px; margin: 0; }
 body[data-look="windows"] .pool .warn { color: #c98a00; }
+body[data-look="windows"] .pad { border: 1px solid var(--line); border-radius: 8px; }
 body[data-look="windows"] .btns { gap: 8px; margin-top: 14px; }
 body[data-look="windows"] .btn { padding: 6px 16px; border-radius: 4px; background: var(--ctrl); border: 1px solid var(--ctrl-line); }
 body[data-look="windows"] .btn:hover { background: color-mix(in srgb, var(--ctrl) 85%, var(--txt)); }
@@ -201,6 +208,7 @@ body[data-look="terminal"] .tgl { display: none; }
 /* ---------------- Aufbau ---------------- */
 const SECTIONS = [
   { id: 'motiv', name: 'Motiv', icon: '\uE91B' },
+  { id: 'uhr', name: 'Uhr', icon: '\uE823' },
   { id: 'darstellung', name: 'Darstellung', icon: '\uE790' },
   { id: 'bildschirme', name: 'Bildschirme', icon: '\uE7F4' },
   { id: 'koi', name: 'Koi-Teich', icon: '\uE909' },
@@ -213,6 +221,11 @@ const SLIDERS = {
   glow:   { n: 'Leuchten', d: 'Schein um helle Zeichen', min: 0, max: 200, u: ' %', ic: '\uE945' },
   gap:    { n: 'Rahmenabstand', d: 'Breite der Rahmen zwischen den Bildschirmen', min: 0, max: 300, u: ' px', ic: '\uE740' },
   pan:    { n: 'Schwenken', d: 'Die Kamera gleitet langsam über den Teich', min: 0, max: 200, u: ' %', zero: 'aus', ic: '\uE7C2' },
+  daySize:     { n: 'Größe Wochentag', d: 'Höhe in Zeichen', min: 5, max: 60, u: '', ic: '\uE8E9' },
+  timeSize:    { n: 'Größe Uhrzeit', d: 'Höhe in Zeichen', min: 5, max: 60, u: '', ic: '\uE8E9' },
+  daySpacing:  { n: 'Abstand Wochentag', d: 'Zusätzlicher Platz zwischen den Buchstaben', min: 0, max: 20, u: '', zero: 'normal', ic: '\uE8AB' },
+  timeSpacing: { n: 'Abstand Uhrzeit', d: 'Zusätzlicher Platz zwischen den Ziffern', min: 0, max: 20, u: '', zero: 'normal', ic: '\uE8AB' },
+  opacity:     { n: 'Deckkraft', d: 'Weniger lässt das Bild durchscheinen', min: 20, max: 100, u: ' %', ic: '\uE706' },
   dockX:  { n: 'Steg links/rechts', min: 0, max: 100, u: ' %', ic: '\uE8AB' },
   dockY:  { n: 'Steg oben/unten', min: 0, max: 100, u: ' %', ic: '\uE8CB' },
   dockW:  { n: 'Steg-Breite', min: 5, max: 100, u: ' %', ic: '\uE740' },
@@ -221,11 +234,16 @@ const SLIDERS = {
 const OPTS = {
   mode: { n: 'Aufteilung', d: 'Wie das Bild auf die Bildschirme kommt', ic: '\uE7F4', items: [[0, 'Spannen'], [1, 'Je Bildschirm'], [2, 'Nur Haupt']] },
   fps:  { n: 'Bildrate', d: 'Mehr Bilder kosten mehr Grafikleistung', ic: '\uE714', items: [[24, '24'], [30, '30'], [60, '60']] },
+  black: { n: 'Farbe', ic: '\uE790', items: [[false, 'Weiß'], [true, 'Schwarz']] },
+  english: { n: 'Sprache des Wochentags', ic: '\uE774', items: [[false, 'Deutsch'], [true, 'Englisch']] },
   look: { n: 'Aussehen', d: 'Aussehen dieses Fensters', ic: '\uE771', items: [['terminal', 'Terminal'], ['windows', 'Windows 11']] },
 };
 const CHECKS = {
   real:       { n: 'Größen ausgleichen', d: 'Zeichen und Bild auf allen Bildschirmen in echter Größe', ic: '\uE9A6' },
   random:     { n: 'Bei jedem Start zufällig wählen', ic: '\uE8B1' },
+  clockOn:    { n: 'Uhr anzeigen', d: 'Aus denselben Zeichen wie das Bild', ic: '\uE823' },
+  day:        { n: 'Wochentag', ic: '\uE787' },
+  time:       { n: 'Uhrzeit', ic: '\uE823' },
   dock:       { n: 'Holzsteg für die Desktop-Symbole', d: 'Die Symbole liegen dann auf dem Steg', ic: '\uE8FC' },
   autostart:  { n: 'Mit Windows starten', ic: '\uE7E8' },
   pauseFull:  { n: 'Pausieren bei Vollbild', d: 'Spiele und Videos laufen ungestört', ic: '\uE769' },
@@ -266,6 +284,7 @@ function slider(key, onset = v => send({ t: 'set', k: key, v })) {
   }
   const r = row(key, d, [wrap, val]);
   r._set = v => { if (document.activeElement !== inp || !inp.matches(':active')) inp.value = v; draw(); };
+  r._max = (max, v) => { d.max = inp.max = max; r._set(v); };
   return r;
 }
 // Diagonale eines Bildschirms: leer = was der Bildschirm selbst meldet
@@ -307,11 +326,11 @@ function showScreens(st) {
   });
   R.sizeWarn.style.display = multi && st.real && st.mode !== 2 && missing ? '' : 'none';
 }
-function opts(key) {
+function opts(key, onset = v => send({ t: 'set', k: key, v })) {
   const d = OPTS[key], box = el('div', 'opts');
   d.items.forEach(([v, label]) => {
     const b = el('button', '', label); b.type = 'button'; b.dataset.v = v;
-    b.onclick = () => { send({ t: 'set', k: key, v }); setOn(v); if (key === 'look') document.body.dataset.look = v; };
+    b.onclick = () => { onset(v); setOn(v); if (key === 'look') document.body.dataset.look = v; };
     box.append(b);
   });
   const setOn = v => box.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v == v));
@@ -319,13 +338,104 @@ function opts(key) {
   r._set = setOn;
   return r;
 }
-function check(key) {
+function check(key, onset = v => send({ t: 'set', k: key, v })) {
   const d = CHECKS[key], t = el('button', 'tg'), lab = el('span', 'tgl');
   t.type = 'button'; t.setAttribute('role', 'switch'); t.setAttribute('aria-label', d.n);
   const r = row(key, d, [lab, t], 'chk');
-  r.onclick = () => { const v = !r.classList.contains('on'); r._set(v); send({ t: 'set', k: key, v }); };
+  r.onclick = () => { const v = !r.classList.contains('on'); r._set(v); onset(v); };
   r._set = v => { r.classList.toggle('on', !!v); t.setAttribute('aria-checked', !!v); lab.textContent = v ? 'Ein' : 'Aus'; };
   return r;
+}
+
+/* ---------------- Uhr ---------------- */
+function setClock(v) {
+  Object.assign(S.clock, v); showClock(S);
+  if (host) host.postMessage({ t: 'clock', v });
+}
+const clockKey = k => v => setClock({ [k]: v });
+// Auswahl, deren Punkte erst mit dem Zustand kommen (Schriften, Bildschirme)
+function pick(def, onset) {
+  const box = el('div', 'opts'), r = row('', def, [box]);
+  r._set = (items, v) => {
+    box.innerHTML = '';
+    items.forEach(([id, label]) => {
+      const b = el('button', id === v ? 'on' : '', esc(label)); b.type = 'button';
+      b.onclick = () => onset(id); box.append(b);
+    });
+  };
+  return r;
+}
+function fontPick(line, name) {
+  const key = line + 'Font', r = pick({ n: 'Schrift ' + name, ic: '\uE8D2' }, clockKey(key)), set = r._set;
+  r._set = st => {
+    set(st.fonts.filter(f => line === 'day' ? f.letters : f.digits).map(f => [f.id, f.name]), st.clock[key]);
+    const box = $('.opts', r), add = (text, fn) => { const b = el('button', '', esc(text)); b.type = 'button'; b.onclick = fn; box.append(b); };
+    const own = st.fonts.find(f => f.id === st.clock[key] && f.imported);
+    add('Importieren …', () => send({ t: 'fontImport', line }));
+    if (own) add(own.name + ' entfernen', () => send({ t: 'fontRemove', id: own.id }));
+  };
+  return r;
+}
+// Verkleinerter Bildschirm, auf dem man die Uhr mit der Maus oder den Pfeiltasten verschiebt
+function clockPad() {
+  const pad = el('div', 'pad'), clk = el('img', 'clk');
+  clk.tabIndex = 0; clk.draggable = false; clk.alt = 'Uhr, mit den Pfeiltasten verschieben';
+  pad.append(clk);
+  const clamp = (v, size) => Math.min(100 - size / 2, Math.max(size / 2, v));
+  const move = (x, y) => { const c = S.clock; next = { x: clamp(x, c.w), y: clamp(y, c.h) }; Object.assign(c, next); place(c); if (!timer) timer = setTimeout(() => { timer = 0; setClock(next); }, 40); };
+  const place = c => {
+    clk.style.width = c.w + '%'; clk.style.height = c.h + '%';
+    clk.style.left = clamp(c.x, c.w) - c.w / 2 + '%'; clk.style.top = clamp(c.y, c.h) - c.h / 2 + '%';
+  };
+  let grab = null, next = null, timer = 0;
+  pad.addEventListener('pointerdown', e => {
+    const b = pad.getBoundingClientRect(), c = S.clock, px = (e.clientX - b.left) / b.width * 100, py = (e.clientY - b.top) / b.height * 100;
+    // neben die Uhr geklickt: sie springt dorthin und lässt sich gleich weiterziehen
+    grab = e.target === clk ? { dx: clamp(c.x, c.w) - px, dy: clamp(c.y, c.h) - py } : { dx: 0, dy: 0 };
+    pad.setPointerCapture(e.pointerId); pad.classList.add('drag');
+    move(px + grab.dx, py + grab.dy); clk.focus({ preventScroll: true }); e.preventDefault();
+  });
+  pad.addEventListener('pointermove', e => {
+    if (!grab) return;
+    const b = pad.getBoundingClientRect();
+    move((e.clientX - b.left) / b.width * 100 + grab.dx, (e.clientY - b.top) / b.height * 100 + grab.dy);
+  });
+  for (const t of ['pointerup', 'pointercancel']) pad.addEventListener(t, () => { grab = null; pad.classList.remove('drag'); });
+  clk.addEventListener('keydown', e => {
+    const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+    if (!d) return;
+    const f = e.shiftKey ? 5 : .5, c = S.clock; e.preventDefault();
+    move(clamp(c.x, c.w) + d[0] * f, clamp(c.y, c.h) + d[1] * f);
+  });
+  pad._set = c => {
+    pad.style.aspectRatio = c.aspect || 16 / 9;
+    clk.style.display = c.img && c.on ? '' : 'none'; clk.style.opacity = c.opacity / 100;
+    if (clk.src !== c.img) clk.src = c.img || '';
+    place(c);
+  };
+  pad._busy = () => !!grab || !!timer;
+  return pad;
+}
+function showClock(st) {
+  const c = st.clock, name = (st.scenes.find(x => x.id === st.scene) || {}).name;
+  R.clockHint.textContent = c ? `Gilt nur für ${name}.` : `${name} hat noch keine Uhr.`;
+  R.clockBox.style.display = c ? '' : 'none';
+  // mit Uhr ist bei der Zeichengröße früher Schluss
+  const max = c && c.on ? st.cellMax : 32;
+  R.cell._max(max, st.cell); R.cellHint.style.display = max < 32 ? '' : 'none';
+  if (!c) return;
+  R.clockOn._set(c.on); R.pad._set(c);
+  for (const k of ['day', 'time', 'daySize', 'timeSize', 'daySpacing', 'timeSpacing', 'opacity', 'black', 'english']) R[k]._set(c[k]);
+  R.dayFont._set(st); R.timeFont._set(st);
+  const list = st.screens || [];
+  R.clockScreen.style.display = list.length > 1 && st.mode !== 2 ? '' : 'none';
+  R.clockScreen._set([['', 'Automatisch'], ...list.map(m => [m.key, `${m.w} × ${m.h}${m.primary ? ' (Haupt)' : ''}`])], c.screen);
+  R.clockMore.classList.toggle('dis', !c.on);
+  for (const l of ['day', 'time']) for (const k of ['Size', 'Spacing', 'Font']) R[l + k].classList.toggle('dis', !c[l]);
+  R.english.classList.toggle('dis', !c.day);
+  // Hintergrund der Vorschau: nur neu holen, wenn ein anderes Bild zu sehen sein muss
+  const sig = [st.scene, c.screen, st.mode, st.cell, c.aspect].join();
+  if (R.pad._sig !== sig) { R.pad._sig = sig; clearTimeout(R.shotT); R.shotT = setTimeout(() => send({ t: 'shot' }), 600); }
 }
 
 const R = {};
@@ -357,9 +467,25 @@ function build() {
   R.poolList = el('div'); pin.append(R.poolList);
   R.poolWarn = el('p', 'hint warn', 'Mindestens ein Motiv muss ausgewählt bleiben.'); pin.append(R.poolWarn);
 
+  // Uhr
+  s = sec('uhr', 'Uhr');
+  R.clockHint = el('p', 'hint'); s.append(R.clockHint);
+  R.clockBox = el('div'); s.append(R.clockBox);
+  R.clockMore = el('div');
+  R.clockBox.append(R.clockOn = check('clockOn', clockKey('on')), R.clockMore);
+  R.clockMore.append(R.pad = clockPad(), el('p', 'hint', 'Uhr mit der Maus an ihren Platz ziehen, feiner geht es mit den Pfeiltasten.'),
+    R.clockScreen = pick({ n: 'Bildschirm', ic: '\uE7F4' }, clockKey('screen')));
+  for (const [l, name] of [['day', 'Wochentag'], ['time', 'Uhrzeit']])
+    R.clockMore.append(R[l] = check(l, clockKey(l)), R[l + 'Font'] = fontPick(l, name),
+      R[l + 'Size'] = slider(l + 'Size', clockKey(l + 'Size')), R[l + 'Spacing'] = slider(l + 'Spacing', clockKey(l + 'Spacing')));
+  R.clockMore.append(R.english = opts('english', clockKey('english')), R.black = opts('black', clockKey('black')), R.opacity = slider('opacity', clockKey('opacity')));
+  const cb = el('div', 'btns'), cr = el('button', 'btn', 'Uhr auf Vorgabe zurücksetzen');
+  cr.type = 'button'; cr.onclick = () => send({ t: 'clockReset' }); cb.append(cr); R.clockMore.append(cb);
+
   // Darstellung
   s = sec('darstellung', 'Darstellung');
   ['cell', 'speed', 'bright', 'glow'].forEach(k => s.append(R[k] = slider(k)));
+  R.cellHint = el('p', 'hint', 'Solange die Uhr an ist, geht die Zeichengröße nur bis 13 px, sonst würde die Uhr riesig.'); R.cell.after(R.cellHint);
   s.append(R.fps = opts('fps'));
 
   // Bildschirme
@@ -422,6 +548,7 @@ function apply(st) {
   }
   showScene(st.scene);
   for (const k of ['cell', 'speed', 'bright', 'glow', 'gap', 'pan', 'dockX', 'dockY', 'dockW', 'dockH', 'fps', 'mode', 'look', 'random', 'real', 'dock', 'autostart', 'pauseFull', 'pauseMax', 'autoUpdate']) R[k]._set(st[k]);
+  showClock(st);
   R.mon.textContent = st.monitors;
   showScreens(st);
   R.pool.classList.toggle('open', !!st.random);
@@ -452,6 +579,12 @@ function setUpdate(text, ok) {
 if (host) host.addEventListener('message', e => {
   const m = e.data;
   if (m.t === 'state') apply(m.s);
+  else if (m.t === 'clock') {
+    if (!m.clock !== !S.clock) R.pad._sig = '';
+    if (m.clock && S.clock && R.pad._busy()) { m.clock.x = S.clock.x; m.clock.y = S.clock.y; }   // wird gerade gezogen
+    S.clock = m.clock; showClock(S);
+  }
+  else if (m.t === 'shot') R.pad.style.backgroundImage = `url(${m.img})`;
   else if (m.t === 'update') setUpdate(m.text, m.ok);
 });
 
@@ -463,6 +596,9 @@ function demo(m) {
     fps: 30, mode: 0, real: true,
     // ?stack: Bildschirme übereinander
     screens: new URLSearchParams(location.search).has('stack') ? [{ key: 'a', w: 2880, h: 1800, primary: true, auto: 16, inches: 0, shift: 0, side: 0 }, { key: 'b', w: 1920, h: 1080, primary: false, stacked: true, auto: 0, inches: 27, shift: -142, side: 0 }] : [{ key: 'a', w: 2560, h: 1440, primary: true, auto: 27, inches: 0, shift: 0 }, { key: 'b', w: 3840, h: 2160, primary: false, auto: 0, inches: 15.6, shift: 40 }], look: new URLSearchParams(location.search).get('look') || 'terminal', autostart: true, pauseFull: true, pauseMax: false, autoUpdate: true,
+    cellMax: 13, fonts: [{ id: 'lampe', name: 'Lämpchen', letters: true, digits: true }, { id: 'datei:x.ttf', name: 'Beispiel <b>', letters: true, digits: false, imported: true }],
+    clock: { on: true, day: true, time: true, daySize: 7, timeSize: 14, daySpacing: 0, timeSpacing: 2, dayFont: 'datei:x.ttf', timeFont: 'lampe', x: 88, y: 12, screen: '', black: false, opacity: 90, english: true, w: 16, h: 9, aspect: 16 / 9,
+      img: 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 9" preserveAspectRatio="none"><path fill="#fff" d="M1 1h14v2H1zM4 5h3v3H4zM9 5h3v3H9z"/></svg>') },
     version: '1.3.0', monitors: '2 Bildschirme nebeneinander, zusammen 5120 × 1440', update: 'aktuell', updateOk: true,
   });
 }

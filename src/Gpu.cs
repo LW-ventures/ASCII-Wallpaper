@@ -25,6 +25,7 @@ internal struct FrameParams
     public Vector3 Pad;
     public Vector4 Dock;   // Steg: links, oben, rechts, unten (Pixel der Gesamtfläche); 0 = kein Steg
     public Vector4 Picture; // Motiv aus Bildern: Lage des Grundbilds (Pixel der Gesamtfläche)
+    public Vector4 ClockBox, ClockLook;   // Uhr: Lage im Zeichenraster (Breite 0 = keine); Deckkraft, schwarz
 }
 
 /// <summary>Ein Fenster (oder ein Offscreen-Bild), in das gezeichnet wird.</summary>
@@ -83,6 +84,11 @@ internal sealed class Gpu : IDisposable
 
     ID3D11Texture2D? _base, _parts;                  // Bilder eines importierten Motivs
     ID3D11ShaderResourceView? _baseSrv, _partsSrv;
+
+    ID3D11Texture2D? _clock;                         // Uhr: ein Bildpunkt je Zeichenzelle
+    ID3D11ShaderResourceView? _clockSrv;
+    /// <summary>Was gerade als Uhr auf der Grafikkarte liegt.</summary>
+    public CellMask? ClockMask { get; private set; }
 
     /// <summary>Zum Ausprobieren: Shader aus einer Datei statt aus der Anwendung.</summary>
     public static string? SourceOverride;
@@ -317,6 +323,26 @@ internal sealed class Gpu : IDisposable
         return (tex, srv);
     }
 
+    // ------------------------------------------------------------ Uhr
+
+    public void SetClock(CellMask? m)
+    {
+        if (ReferenceEquals(m, ClockMask)) return;
+        _clockSrv?.Dispose(); _clockSrv = null;
+        _clock?.Dispose(); _clock = null;
+        ClockMask = m;
+        if (m == null) return;
+        var desc = new Texture2DDescription(Format.R8_UNorm, (uint)m.W, (uint)m.H, 1, 1, BindFlags.ShaderResource, ResourceUsage.Immutable);
+        var handle = GCHandle.Alloc(m.Data, GCHandleType.Pinned);
+        try { _clock = Device.CreateTexture2D(desc, new[] { new SubresourceData(handle.AddrOfPinnedObject(), (uint)m.W) }); }
+        finally { handle.Free(); }
+        _clockSrv = Device.CreateShaderResourceView(_clock);
+    }
+
+    /// <summary>Größe einer Zeichenzelle auf diesem Bildschirm in Pixeln.</summary>
+    public static (int W, int H) CellOn(TargetSpec spec, int cw, int ch) =>
+        (Math.Max(4, (int)MathF.Round(cw * spec.Scale)), Math.Max(4, (int)MathF.Round(ch * spec.Scale)));
+
     // ------------------------------------------------------------ Ziele
 
     public Target CreateWindowTarget(TargetSpec spec)
@@ -436,11 +462,10 @@ internal sealed class Gpu : IDisposable
         return new Vector3(x - W / 2, y - H / 2, 0f);
     }
 
-    public void Render(Target t, SceneInfo scene, int cw, int ch, float time, float brightness, float glow)
+    public void Render(Target t, SceneInfo scene, int cw, int ch, float time, float brightness, float glow, Vector4 clockBox = default, Vector4 clockLook = default)
     {
         float scale = t.Spec.Scale;
-        cw = Math.Max(4, (int)MathF.Round(cw * scale));
-        ch = Math.Max(4, (int)MathF.Round(ch * scale));
+        (cw, ch) = CellOn(t.Spec, cw, ch);
         var atlas = EnsureAtlas(scene.Atlas, cw, ch);
         EnsureGrid(t, cw, ch);
 
@@ -471,6 +496,8 @@ internal sealed class Gpu : IDisposable
             Picture = scene.Id == 6
                 ? new Vector4(0, 0, t.Spec.Canvas.X, t.Spec.Canvas.Y)
                 : scene.Imported ? PictureLayout.Rect(t.Spec.Canvas, new Vector2(t.Width, t.Height)) : Vector4.Zero,
+            ClockBox = _clockSrv != null ? clockBox : Vector4.Zero,
+            ClockLook = clockLook,
         };
         Ctx.UpdateSubresource(in p, _cb);
 
@@ -482,6 +509,7 @@ internal sealed class Gpu : IDisposable
         Ctx.PSSetShaderResource(1, null!);
         Ctx.PSSetShaderResource(2, scene.Video ? _videoSrv! : scene.Imported ? _partsSrv! : null!);
         Ctx.PSSetShaderResource(3, scene.Video ? _videoUVSrv! : scene.Imported ? _baseSrv! : null!);
+        Ctx.PSSetShaderResource(4, _clockSrv!);
         Ctx.PSSetSampler(0, _linear);
         Ctx.OMSetRenderTargets(t.GridRtv!);
         Ctx.RSSetViewport(0, 0, t.GridW, t.GridH);
@@ -526,6 +554,7 @@ internal sealed class Gpu : IDisposable
         DisposeAtlases();
         DisposeVideo();
         ReleaseMotif();
+        SetClock(null);
         foreach (var (_, shader) in _shaders.Values) shader.Dispose();
         _linear.Dispose();
         _vs.Dispose();

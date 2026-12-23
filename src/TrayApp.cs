@@ -262,7 +262,7 @@ internal sealed class TrayApp : ApplicationContext
         if (_form == null || _form.IsDisposed)
         {
             _form = WebSettingsForm.Available
-                ? new WebSettingsForm(_s, _icon, SettingsChanged, LayoutChanged, () => _ = CheckForUpdate(manual: true), ImportMotif, RemoveMotif, _updText, _updOk)
+                ? new WebSettingsForm(_s, _icon, SettingsChanged, LayoutChanged, () => _ = CheckForUpdate(manual: true), ImportMotif, RemoveMotif, _renderer.RequestShot, _updText, _updOk)
                 : new SettingsForm(_s, _icon, SettingsChanged, LayoutChanged);
             _form.FormClosed += (_, _) => { _form = null; _sync.BeginInvoke(async () => { await Task.Delay(3000); Memory.Trim(); }); };
         }

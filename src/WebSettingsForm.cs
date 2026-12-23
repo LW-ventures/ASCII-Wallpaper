@@ -26,6 +26,7 @@ internal sealed class WebSettingsForm : Form, ISettingsWindow
     readonly Action _changed, _layoutChanged, _checkUpdate;
     readonly Action<IWin32Window?> _importMotif;
     readonly Action<IWin32Window?, int> _removeMotif;
+    readonly Action<Action<Bitmap?>> _requestShot;
     readonly WebView2 _web = new() { Dock = DockStyle.Fill };
     readonly TaskCompletionSource _ready = new();
     string _update = "", _monitors = "";
@@ -42,7 +43,8 @@ internal sealed class WebSettingsForm : Form, ISettingsWindow
     }
 
     public WebSettingsForm(AppSettings s, Icon icon, Action changed, Action layoutChanged, Action checkUpdate,
-        Action<IWin32Window?> importMotif, Action<IWin32Window?, int> removeMotif, string updateText, bool updateOk)
+        Action<IWin32Window?> importMotif, Action<IWin32Window?, int> removeMotif,
+        Action<Action<Bitmap?>> requestShot, string updateText, bool updateOk)
     {
         _s = s;
         _changed = changed;
@@ -50,6 +52,7 @@ internal sealed class WebSettingsForm : Form, ISettingsWindow
         _checkUpdate = checkUpdate;
         _importMotif = importMotif;
         _removeMotif = removeMotif;
+        _requestShot = requestShot;
         _update = updateText;
         _updateOk = updateOk;
         _monitors = ScreenLayout.Describe();
@@ -133,6 +136,11 @@ internal sealed class WebSettingsForm : Form, ISettingsWindow
                 // Dialoge erst nach dieser Nachricht öffnen, sonst blockiert die Seite
                 case "import": BeginInvoke(() => _importMotif(this)); break;
                 case "remove": int id = m.GetProperty("id").GetInt32(); BeginInvoke(() => _removeMotif(this, id)); break;
+                case "clock": SetClock(m.GetProperty("v")); break;
+                case "clockReset": _s.Clocks.Remove(_s.Scene); ClockChanged(); PushState(); break;
+                case "shot": SendShot(); break;
+                case "fontImport": string line = m.GetProperty("line").GetString() ?? ""; BeginInvoke(() => ImportFont(line)); break;
+                case "fontRemove": string font = m.GetProperty("id").GetString() ?? ""; BeginInvoke(() => RemoveFont(font)); break;
                 case "close": Close(); break;
             }
         }
@@ -185,6 +193,141 @@ internal sealed class WebSettingsForm : Form, ISettingsWindow
         _fromUi = true;
         try { if (layout) _layoutChanged(); else _changed(); }
         finally { _fromUi = false; }
+        if (layout || k is "scene" or "cell") Post(new { t = "clock", clock = ClockState() });   // andere Größe oder andere Uhr
+    }
+
+    // ------------------------------------------------------------ Uhr
+
+    /// <summary>Geänderte Felder der Uhr, Namen wie in <see cref="ClockState"/>.</summary>
+    void SetClock(JsonElement v)
+    {
+        if (_s.ClockFor(Scenes.Get(_s.Scene)) is not { } old) return;
+        var c = old with { };
+        foreach (var p in v.EnumerateObject())
+            switch (p.Name)
+            {
+                case "on": c.On = p.Value.GetBoolean(); break;
+                case "day": c.Day = p.Value.GetBoolean(); break;
+                case "time": c.Time = p.Value.GetBoolean(); break;
+                case "daySize": c.DaySize = p.Value.GetInt32(); break;
+                case "timeSize": c.TimeSize = p.Value.GetInt32(); break;
+                case "daySpacing": c.DaySpacing = p.Value.GetInt32(); break;
+                case "timeSpacing": c.TimeSpacing = p.Value.GetInt32(); break;
+                case "dayFont": c.DayFont = p.Value.GetString() ?? ClockFonts.Lamp; break;
+                case "timeFont": c.TimeFont = p.Value.GetString() ?? ClockFonts.Lamp; break;
+                case "x": c.X = p.Value.GetDouble(); break;
+                case "y": c.Y = p.Value.GetDouble(); break;
+                case "screen": c.Screen = p.Value.GetString() ?? ""; break;
+                case "black": c.Black = p.Value.GetBoolean(); break;
+                case "opacity": c.Opacity = p.Value.GetInt32(); break;
+                case "english": c.English = p.Value.GetBoolean(); break;
+            }
+        _s.Clocks[_s.Scene] = c.Checked();
+        ClockChanged();
+    }
+
+    void ClockChanged()
+    {
+        _fromUi = true;
+        try { _changed(); }
+        finally { _fromUi = false; }
+        Post(new { t = "clock", clock = ClockState() });
+    }
+
+    /// <summary>Zustand der Uhr samt Vorschau (Buchstaben als kleines Bild, Größe in % des Bildschirms); null = Motiv ohne Uhr.</summary>
+    object? ClockState()
+    {
+        var scene = Scenes.Get(_s.Scene);
+        if (_s.ClockFor(scene) is not { } c) return null;
+        var items = ScreenLayout.Compute(_s);
+        string? device = c.Screen == "" ? null : MonitorInfo.All(_s).FirstOrDefault(m => m.Key == c.Screen)?.Device;
+        var it = items.FirstOrDefault(i => i.Device == device) ?? items[ClockFace.AutoScreen(items.Select(i => i.Screen).ToList())];
+        int cell = _s.EffectiveCell(scene);
+        var (cw, ch) = Gpu.CellOn(new TargetSpec(IntPtr.Zero, it.Device, it.Screen, it.Offset, it.Canvas, it.Seed, it.Scale), AppSettings.CellWidthFor(cell), cell);
+        var (day, time) = ClockFace.Text(c, DateTime.Now);
+        double w = 0, h = 0;
+        string img = "";
+        if (ClockFace.Build(c, day, time, cw, ch, it.Screen.Width / cw) is { } mask)
+        {
+            w = 100.0 * mask.W * cw / it.Screen.Width;
+            h = 100.0 * mask.H * ch / it.Screen.Height;
+            img = MaskImage(mask, c.Black);
+        }
+        return new
+        {
+            on = c.On, day = c.Day, time = c.Time, daySize = c.DaySize, timeSize = c.TimeSize, daySpacing = c.DaySpacing, timeSpacing = c.TimeSpacing,
+            dayFont = c.DayFont, timeFont = c.TimeFont, x = c.X, y = c.Y, screen = c.Screen, black = c.Black, opacity = c.Opacity, english = c.English,
+            w, h, img, aspect = it.Screen.Width / (double)it.Screen.Height,
+        };
+    }
+
+    static string MaskImage(CellMask m, bool black)
+    {
+        using var bmp = new Bitmap(m.W, m.H, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        int v = black ? 0 : 255;
+        for (int y = 0; y < m.H; y++)
+            for (int x = 0; x < m.W; x++)
+                bmp.SetPixel(x, y, Color.FromArgb(m.Data[y * m.W + x], v, v, v));
+        return DataUrl(bmp, System.Drawing.Imaging.ImageFormat.Png, "image/png");
+    }
+
+    static string DataUrl(Bitmap bmp, System.Drawing.Imaging.ImageFormat format, string type)
+    {
+        using var ms = new MemoryStream();
+        bmp.Save(ms, format);
+        return $"data:{type};base64,{Convert.ToBase64String(ms.ToArray())}";
+    }
+
+    /// <summary>Aktuelles Bild des Bildschirms mit der Uhr (ohne Uhr) als Untergrund zum Verschieben.</summary>
+    void SendShot() => _requestShot(shot =>
+    {
+        if (shot == null) return;
+        Task.Run(() =>
+        {
+            try
+            {
+                using (shot)
+                using (var small = new Bitmap(shot, new Size(640, Math.Max(1, 640 * shot.Height / shot.Width))))
+                    Post(new { t = "shot", img = DataUrl(small, System.Drawing.Imaging.ImageFormat.Jpeg, "image/jpeg") });
+            }
+            catch (Exception ex) { Log.Error("Vorschau der Uhr", ex); }
+        });
+    });
+
+    void ImportFont(string line)
+    {
+        using var dlg = new OpenFileDialog { Title = "Schrift importieren", Filter = "Schrift (*.ttf, *.otf)|*.ttf;*.otf" };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        try
+        {
+            var f = ClockFonts.Import(dlg.FileName);
+            bool day = line == "day";
+            if (_s.ClockFor(Scenes.Get(_s.Scene)) is { } c && (day ? f.Letters : f.Digits))
+            {
+                _s.Clocks[_s.Scene] = day ? c with { DayFont = f.Id } : c with { TimeFont = f.Id };
+                ClockChanged();
+            }
+            else
+                MessageBox.Show(this, $"{f.Name} ist importiert, enthält aber keine {(day ? "passenden Buchstaben" : "Ziffern")} und geht deshalb nur für {(day ? "die Uhrzeit" : "den Wochentag")}.",
+                    dlg.Title, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            PushState();
+        }
+        catch (ClockFontException ex) { MessageBox.Show(this, ex.Message, dlg.Title, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+    }
+
+    void RemoveFont(string id)
+    {
+        try { ClockFonts.Remove(id); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Error("Schrift entfernen", ex);
+            MessageBox.Show(this, "Die Schrift konnte nicht entfernt werden.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+        foreach (var (scene, c) in _s.Clocks.ToList())
+            _s.Clocks[scene] = c with { DayFont = c.DayFont == id ? ClockFonts.Lamp : c.DayFont, TimeFont = c.TimeFont == id ? ClockFonts.Lamp : c.TimeFont };
+        ClockChanged();
+        PushState();
     }
 
     MonitorTune Tune(JsonElement v)
@@ -257,6 +400,8 @@ internal sealed class WebSettingsForm : Form, ISettingsWindow
                 mode = (int)_s.Monitors, gap = _s.BezelGap, real = _s.RealSize,
                 screens = mons.Select((m, i) => new { key = m.Key, w = m.Bounds.Width, h = m.Bounds.Height, primary = m.Primary, auto = m.AutoInches, inches = m.ManualInches, shift = m.ShiftMm, side = m.SideMm, stacked = stacked[i] }),
                 pan = _s.PanPercent, dock = _s.Dock, dockX = _s.DockX, dockY = _s.DockY, dockW = _s.DockW, dockH = _s.DockH,
+                clock = ClockState(), cellMax = ClockSettings.MaxCell,
+                fonts = ClockFonts.All().Select(f => new { id = f.Id, name = f.Name, letters = f.Letters, digits = f.Digits, imported = f.Imported }),
                 autostart, pauseFull = _s.PauseOnFullscreen, pauseMax = _s.PauseOnMaximized, autoUpdate = _s.AutoUpdate,
                 look = _s.Look,
                 version = Updater.Current.ToString(3),
@@ -268,8 +413,9 @@ internal sealed class WebSettingsForm : Form, ISettingsWindow
 
     void Post(object msg)
     {
-        if (IsDisposed || _web.CoreWebView2 == null) return;
+        if (IsDisposed) return;
         if (InvokeRequired) { BeginInvoke(() => Post(msg)); return; }
+        if (_web.CoreWebView2 == null) return;
         try { _web.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(msg)); }
         catch (Exception ex) { Log.Error("Einstellungen (senden)", ex); }
     }
