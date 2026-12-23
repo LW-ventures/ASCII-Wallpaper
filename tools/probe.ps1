@@ -103,6 +103,8 @@ Remove-Item (Join-Path $env:LOCALAPPDATA 'AsciiWallpaper\Schriften\probe.ttf') -
 Run 'Uhr mit fehlender Schrift' 0 (@('--snapshot', "$Out\uhr-ohne-schrift.png", '--uhr', '2026-12-23T14:32', '--uhr-werte', (Join-Path $tmp 'c.json')) + $gross)
 Run 'Import eigene Bewegung' 0 '--import-motif', $eigen
 Run 'eigene Bewegung nach dem Import' 0 '--snapshot', "$Out\eigen-importiert.png", '--scene', '900', '--size', '1920x1080', '--cell', '8', '--time', '2.2'
+Run 'laufende Uhr, auch bei Pause' 0 '--uhr-lauf', $Out, '900'
+if (Test-Path "$Out\uhr-lauf.txt") { Get-Content "$Out\uhr-lauf.txt" }
 Run 'Fenster: Uhr' 0 '--settings-shot-web', "$Out\fenster-uhr.png", 'terminal', 'uhr', '900'
 Run 'Fenster: Uhr (Windows-Look)' 0 '--settings-shot-web', "$Out\fenster-uhr-windows.png", 'windows', 'uhr', '900'
 Run 'Import' 0 '--import-motif', $motiv

@@ -333,7 +333,7 @@ function opts(key, onset = v => send({ t: 'set', k: key, v })) {
     b.onclick = () => { onset(v); setOn(v); if (key === 'look') document.body.dataset.look = v; };
     box.append(b);
   });
-  const setOn = v => box.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v == v));
+  const setOn = v => box.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.v === String(v)));
   const r = row(key, d, [box]);
   r._set = setOn;
   return r;
