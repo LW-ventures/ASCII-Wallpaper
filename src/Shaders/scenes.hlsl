@@ -5,6 +5,7 @@
 //   PSGlyph  setzt für jedes Pixel das Zeichen aus dem Schrift-Atlas ein und legt
 //            ein weiches Leuchten (aus verkleinerten Stufen des Gitters) darunter.
 // Vorangestellt werden: #define SCENE n und je Zeichensatz #define RAMPk float2(start, anzahl).
+// Ab Nummer 100 kommt die Funktion Scene aus der importierten .motiv-Datei (siehe Motif.cs).
 
 cbuffer Params : register(b0)
 {
@@ -876,8 +877,7 @@ void Scene(float2 p, float2 cell, out float3 col, out float glyph)
         uv.x = (uv.x - 0.5) * visibleX + 0.5;
     }
     float2 halfTexel = 0.5 / max(VideoSize, float2(1.0, 1.0));
-    // Oberste Quellzeilen auslassen: verhindert, dass ein fehlerhafter/unsauberer
-    // oberer Videorand als durchgehender Streifen auf dem Desktop erscheint.
+    // Oberste Quellzeilen auslassen: verhindert den durchgehenden Streifen am oberen Bildrand.
     uv.y = min(uv.y + 4.0 / max(VideoSize.y, 1.0), 1.0 - halfTexel.y);
     uv = clamp(uv, halfTexel, 1.0 - halfTexel);
 
@@ -905,6 +905,14 @@ void Scene(float2 p, float2 cell, out float3 col, out float glyph)
     glyph = pick(RAMP1, ramp);
     col = c * 1.62 + 0.002;
 }
+#endif
+
+#if SCENE >= 100 && defined(HAS_SCENE)
+// ---------------------------------------------------------------- Motiv mit eigener Bewegung
+// Bilder aus der .motiv-Datei (Farbe mit Alpha verrechnet, wenn das Motiv es so erwartet) und die Werkzeuge oben.
+Texture2D PartsTex : register(t2);   // teile.png
+Texture2D BaseTex  : register(t3);   // grund.png
+//@MOTIV@
 #endif
 
 // ---------------------------------------------------------------- Ausgabe
