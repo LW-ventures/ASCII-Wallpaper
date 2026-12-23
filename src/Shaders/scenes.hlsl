@@ -905,12 +905,6 @@ void Scene(float2 p, float2 cell, out float3 col, out float glyph)
     glyph = pick(RAMP1, ramp);
     col = c * 1.62 + 0.002;
 }
-#if SCENE >= 100 && defined(HAS_SCENE)
-// ---------------------------------------------------------------- Motiv mit eigener Bewegung
-// Bilder aus der .motiv-Datei (Farbe mit Alpha verrechnet, wenn das Motiv es so erwartet) und die Werkzeuge oben.
-Texture2D PartsTex : register(t2);   // teile.png
-Texture2D BaseTex  : register(t3);   // grund.png
-//@MOTIV@
 #endif
 
 #if SCENE >= 100 && defined(HAS_SCENE)
