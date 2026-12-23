@@ -34,32 +34,57 @@ internal abstract class ClockFont
     public abstract bool HasLetters { get; }
     public abstract bool HasDigits { get; }
 
-    /// <summary>Ein Zeichen in Zellen, dazu der Abstand, den die Schrift links und rechts davon vorsieht (in Zellen).</summary>
-    protected sealed class Glyph { public CellMask Cells = new CellMask(1, 1); public double Left, Right; }
+    /// <summary>Nur in diesen Schritten ändert sich die Höhe wirklich.</summary>
+    public virtual int Step { get { return 1; } }
+
+    /// <summary>Kleinste Höhe, in der die Schrift lesbar ist.</summary>
+    public int MinSize { get { return Math.Max(5, Step); } }
+
+    /// <summary>Nächste Höhe, die die Schrift wirklich hat.</summary>
+    public int Snap(int size) { return Math.Max(MinSize, (int)Math.Round(size / (double)Step) * Step); }
+
+    /// <summary>Breite eines Zeichens in Zellen, dazu der Abstand, den die Schrift links und rechts davon vorsieht.</summary>
+    protected sealed class Metric { public int W; public double Left, Right; }
 
     /// <param name="height">Höhe der Großbuchstaben bzw. Ziffern in Zellen.</param>
     /// <param name="aspect">Breite einer Zelle geteilt durch ihre Höhe.</param>
-    protected abstract Glyph[] Glyphs(string text, int height, double aspect);
+    protected abstract Metric[] Measure(string text, int height, double aspect);
+
+    protected abstract CellMask[] Draw(string text, int height, double aspect);
+
+    /// <summary>Linke Kante jedes Zeichens und die Gesamtbreite.</summary>
+    int[] Layout(string text, int height, double aspect, int spacing, out int total)
+    {
+        Metric[] g = Measure(text, height, aspect);
+        // Ziffern bekommen alle denselben Platz, sonst springt die Uhrzeit bei jeder 1 hin und her
+        int slot = text.Any(char.IsDigit) ? Measure("0123456789", height, aspect).Max(x => x.W) : 0;
+        var at = new int[g.Length];
+        total = 0;
+        for (int i = 0; i < g.Length; i++)
+        {
+            if (i > 0) total += Math.Max(1, (int)Math.Round(g[i - 1].Right + g[i].Left)) + spacing;
+            int w = char.IsDigit(text[i]) ? slot : g[i].W;
+            at[i] = total + (w - g[i].W) / 2;
+            total += w;
+        }
+        return at;
+    }
+
+    public int Width(string text, int height, double aspect, int spacing)
+    {
+        int total;
+        Layout(text, height, aspect, spacing, out total);
+        return total;
+    }
 
     /// <param name="spacing">Zusätzlicher Abstand zwischen den Zeichen in Zellen.</param>
     public CellMask Render(string text, int height, double aspect, int spacing)
     {
-        Glyph[] g = Glyphs(text, height, aspect);
-        // Ziffern bekommen alle denselben Platz, sonst springt die Uhrzeit bei jeder 1 hin und her
-        int slot = 0;
-        if (text.Any(char.IsDigit)) slot = Glyphs("0123456789", height, aspect).Max(x => x.Cells.W);
-
-        var at = new int[g.Length];
-        int pos = 0;
-        for (int i = 0; i < g.Length; i++)
-        {
-            if (i > 0) pos += Math.Max(1, (int)Math.Round(g[i - 1].Right + g[i].Left)) + spacing;
-            int w = char.IsDigit(text[i]) ? slot : g[i].Cells.W;
-            at[i] = pos + (w - g[i].Cells.W) / 2;
-            pos += w;
-        }
-        var all = new CellMask(pos, g.Length == 0 ? 1 : g[0].Cells.H);
-        for (int i = 0; i < g.Length; i++) all.Paste(g[i].Cells, at[i], 0);
+        int total;
+        int[] at = Layout(text, height, aspect, spacing, out total);
+        CellMask[] cells = Draw(text, height, aspect);
+        var all = new CellMask(total, cells.Length == 0 ? 1 : cells[0].H);
+        for (int i = 0; i < cells.Length; i++) all.Paste(cells[i], at[i], 0);
         return all;
     }
 }
@@ -90,18 +115,29 @@ internal sealed class LampFont : ClockFont
     public override bool HasLetters { get { return true; } }
     public override bool HasDigits { get { return true; } }
 
-    protected override Glyph[] Glyphs(string text, int height, double aspect)
+    public override int Step { get { return 7; } }
+
+    int Lamp(int height) { return Snap(height) / 7; }          // ein Lämpchen = so viele Zellen breit und hoch
+    static int Cols(char c) { return c == ':' ? 3 : 5; }
+
+    protected override Metric[] Measure(string text, int height, double aspect)
     {
-        int k = Math.Max(1, (int)Math.Round(height / 7.0));   // ein Lämpchen = k × k Zellen
+        int k = Lamp(height);
+        return text.Select(c => new Metric { W = Cols(c) * k, Left = k / 2.0, Right = k / 2.0 }).ToArray();
+    }
+
+    protected override CellMask[] Draw(string text, int height, double aspect)
+    {
+        int k = Lamp(height);
         return text.Select(c =>
         {
             byte[] rows = Rows[c];
-            int first = c == ':' ? 1 : 0, cols = c == ':' ? 3 : 5;
-            var m = new CellMask(cols * k, 7 * k);
+            int first = c == ':' ? 1 : 0;
+            var m = new CellMask(Cols(c) * k, 7 * k);
             for (int y = 0; y < m.H; y++)
                 for (int x = 0; x < m.W; x++)
                     if ((rows[y / k] >> (4 - first - x / k) & 1) != 0) m.Data[y * m.W + x] = 255;
-            return new Glyph { Cells = m, Left = k / 2.0, Right = k / 2.0 };
+            return m;
         }).ToArray();
     }
 }
@@ -167,26 +203,44 @@ internal sealed class FileFont : ClockFont
 
     // ------------------------------------------------------------ Zeichnen
 
-    protected override Glyph[] Glyphs(string text, int height, double aspect)
+    /// <summary>Gezeichnete Zeichen samt gemeinsamer Ober- und Unterkante, damit alle auf einer Linie stehen.</summary>
+    Ink[] Inks(string text, out int top, out int bottom)
     {
         string set = text.Any(char.IsLetter) ? Letters : Digits;
         lock (_gate)
         {
-            if (set.Any(c => !_ink.ContainsKey(c))) WithFont(dc => { foreach (char c in set) if (!_ink.ContainsKey(c)) _ink[c] = Draw(dc, c); });
-            // gemeinsame Ober- und Unterkante, damit alle Zeichen auf einer Linie stehen
+            if (set.Any(c => !_ink.ContainsKey(c))) WithFont(dc => { foreach (char c in set) if (!_ink.ContainsKey(c)) _ink[c] = Trace(dc, c); });
             var used = set.Select(c => _ink[c]).Where(i => i.Right > i.Left).ToList();
-            if (used.Count == 0) return text.Select(c => new Glyph { Cells = new CellMask(1, height) }).ToArray();
-            int top = used.Min(i => i.Top), bottom = used.Max(i => i.Bottom);
-            double ch = (bottom - top) / (double)height, cw = ch * aspect;
-            return text.Select(c => ToCells(_ink[c], top, height, ch, cw)).ToArray();
+            top = used.Count == 0 ? 0 : used.Min(i => i.Top);
+            bottom = used.Count == 0 ? 1 : used.Max(i => i.Bottom);
+            return text.Select(c => _ink[c]).ToArray();
         }
     }
 
-    static Glyph ToCells(Ink ink, int top, int height, double ch, double cw)
+    protected override Metric[] Measure(string text, int height, double aspect)
     {
-        if (ink.Right <= ink.Left) return new Glyph { Cells = new CellMask(1, height) };
-        // Breite auf ganze Zellen: linke und rechte Kante werden scharf, gleiche Buchstaben sehen immer gleich aus
-        int w = Math.Max(1, (int)Math.Round((ink.Right - ink.Left) / cw));
+        int top, bottom;
+        Ink[] inks = Inks(text, out top, out bottom);
+        double cw = (bottom - top) / (double)height * aspect;
+        return inks.Select(i => new Metric { W = CellsWide(i, cw), Left = i.Before / cw, Right = i.After / cw }).ToArray();
+    }
+
+    protected override CellMask[] Draw(string text, int height, double aspect)
+    {
+        int top, bottom;
+        Ink[] inks = Inks(text, out top, out bottom);
+        double ch = (bottom - top) / (double)height;
+        return inks.Select(i => ToCells(i, top, height, ch, ch * aspect)).ToArray();
+    }
+
+    // Breite auf ganze Zellen: linke und rechte Kante werden scharf, gleiche Buchstaben sehen immer gleich aus
+    static int CellsWide(Ink ink, double cw) { return Math.Max(1, (int)Math.Round((ink.Right - ink.Left) / cw)); }
+
+    static CellMask ToCells(Ink ink, int top, int height, double ch, double cw)
+    {
+        int w = CellsWide(ink, cw);
+        var m = new CellMask(w, height);
+        if (ink.Right <= ink.Left) return m;
         double sx = (ink.Right - ink.Left) / (double)w;
         var sum = new double[w * height];
         double max = 0;
@@ -197,11 +251,10 @@ internal sealed class FileFont : ClockFont
                 sum[y * w + x] = v;
                 if (v > max) max = v;
             }
-        var m = new CellMask(w, height);
         // dünne Schriften füllen nie eine ganze Zelle: auf die kräftigste Stelle beziehen, sonst wären sie kaum zu sehen
         double gain = max > 0 ? 255.0 / Math.Max(max, 40) : 0;
         for (int i = 0; i < sum.Length; i++) m.Data[i] = (byte)Math.Min(255, sum[i] * gain);
-        return new Glyph { Cells = m, Left = ink.Before / cw, Right = ink.After / cw };
+        return m;
     }
 
     static double Average(Ink ink, double x0, double x1, double y0, double y1)
@@ -217,7 +270,7 @@ internal sealed class FileFont : ClockFont
         return total / ((x1 - x0) * (y1 - y0));
     }
 
-    static Ink Draw(IntPtr dc, char c)
+    static Ink Trace(IntPtr dc, char c)
     {
         SIZE size;
         string s = c.ToString();

@@ -183,6 +183,22 @@ internal static class Program
                 await Task.Delay(1000);
                 using var moved = Grab("lauf-3-pause-verschoben.png");
                 Check($"Uhr wandert bei Pause ({Diff(on, moved)} Punkte)", Diff(on, moved) > 200);
+                s.Clocks[scene] = c with { Split = true, X = 50, Y = 80, DayX = 85, DayY = 10 }; renderer.Apply(s);
+                await Task.Delay(1000);
+                using var apart = Grab("lauf-3b-pause-getrennt.png");
+                Check($"Wochentag und Uhrzeit getrennt ({Diff(moved, apart)} Punkte)", Diff(moved, apart) > 200);
+                var fonts = ClockFonts.All();
+                Check($"vier Schriften dabei ({string.Join(", ", fonts.Select(f => f.Name))})", fonts.Count(f => !f.Imported && f.Letters && f.Digits) == 4);
+                foreach (var f in fonts)
+                {
+                    // jede wählbare Höhe muss anders aussehen und jeder Text ganz auf den Bildschirm passen
+                    ClockLayout At(int size) => ClockFace.Compose(c with { DayFont = f.Id, TimeFont = f.Id, DaySize = size, TimeSize = size }, "DONNERSTAG", "20:08", Vector2.Zero, 1920, 1080, 7, 9);
+                    var (day, time) = (At(5).Day, At(5).Time);
+                    bool steps = true, fits = true;
+                    for (int h = day.Min; h <= day.Max; h += day.Step) { var l = At(h); steps &= l.Day.Mask!.H == h; fits &= l.DayBox.Width <= 1920 / 7; }
+                    for (int h = time.Min; h <= time.Max; h += time.Step) { var l = At(h); steps &= l.Time.Mask!.H == h; fits &= l.TimeBox.Width <= 1920 / 7; }
+                    Check($"{f.Name}: Wochentag {day.Min} bis {day.Max}, Uhrzeit {time.Min} bis {time.Max}, Schritt {day.Step}", steps && fits);
+                }
                 var shot = new TaskCompletionSource<Bitmap?>();
                 renderer.RequestShot(b => shot.TrySetResult(b));
                 bool came = await Task.WhenAny(shot.Task, Task.Delay(5000)) == shot.Task;
@@ -359,12 +375,10 @@ internal static class Program
             {
                 var c = clockFile.Length > 0 ? System.Text.Json.JsonSerializer.Deserialize<ClockSettings>(File.ReadAllText(clockFile))!.Checked() : info.Clock ?? new ClockSettings();
                 var (day, clockTime) = ClockFace.Text(c, DateTime.Parse(clockAt, inv));
-                if (ClockFace.Build(c, day, clockTime, cw, ch, w / cw) is { } mask)
-                {
-                    gpu.SetClock(mask);
-                    clockBox = ClockFace.Place(c, mask, spec.Offset, w, h, cw, ch);
-                    clockLook = new Vector4(c.Opacity / 100f, c.Black ? 1 : 0, 0, 0);
-                }
+                var layout = ClockFace.Compose(c, day, clockTime, spec.Offset, w, h, cw, ch);
+                gpu.SetClock(layout.Mask);
+                clockBox = layout.ShaderBox;
+                clockLook = new Vector4(c.Opacity / 100f, c.Black ? 1 : 0, 0, 0);
             }
             VideoClip? clip = info.Video ? VideoClip.Load(Arg("--video", "") is { Length: > 0 } vp ? vp : VideoAsset.Path) : null;
             for (int f = 0; f < frames; f++)

@@ -46,10 +46,12 @@ section { scroll-margin-top: 12px; }
 body[data-look] .btns.mb { margin: 12px 0 14px; }
 .btn:active { transform: translateY(1px); }
 .pad { position: relative; overflow: hidden; background: #101a2a center / cover; touch-action: none; margin: 4px 0 6px; max-width: 560px; }
-.pad .clk { position: absolute; cursor: grab; padding: 0; image-rendering: pixelated; outline: 1px dashed transparent; outline-offset: 4px; }
-.pad .clk:hover, .pad .clk:focus-visible { outline-color: #9fb4b0; }
-.pad.drag, .pad.drag .clk { cursor: grabbing; }
-.pad.drag .clk { outline-color: #fff; }
+.pad .clk { position: absolute; padding: 0; image-rendering: pixelated; outline: 1px dashed transparent; outline-offset: 4px; }
+.pad .clk.hot, .pad .clk:focus-visible { outline: 1px dashed #dfe9e7; outline-offset: 4px; }
+.pad.drag { cursor: grabbing !important; }
+.fold { display: grid; grid-template-rows: 0fr; visibility: hidden; opacity: 0; transition: grid-template-rows .28s cubic-bezier(.16,1,.3,1), opacity .2s, visibility 0s .28s; }
+.fold.open { grid-template-rows: 1fr; visibility: visible; opacity: 1; transition: grid-template-rows .28s cubic-bezier(.16,1,.3,1), opacity .2s, visibility 0s; }
+.fold > div { overflow: hidden; min-height: 0; }
 @media (prefers-reduced-motion: reduce) { main { scroll-behavior: auto; } * { transition: none !important; } }
 
 /* ============================== TERMINAL ============================== */
@@ -221,8 +223,8 @@ const SLIDERS = {
   glow:   { n: 'Leuchten', d: 'Schein um helle Zeichen', min: 0, max: 200, u: ' %', ic: '\uE945' },
   gap:    { n: 'Rahmenabstand', d: 'Breite der Rahmen zwischen den Bildschirmen', min: 0, max: 300, u: ' px', ic: '\uE740' },
   pan:    { n: 'Schwenken', d: 'Die Kamera gleitet langsam über den Teich', min: 0, max: 200, u: ' %', zero: 'aus', ic: '\uE7C2' },
-  daySize:     { n: 'Größe Wochentag', d: 'Höhe in Zeichen', min: 5, max: 60, u: '', ic: '\uE8E9' },
-  timeSize:    { n: 'Größe Uhrzeit', d: 'Höhe in Zeichen', min: 5, max: 60, u: '', ic: '\uE8E9' },
+  daySize:     { n: 'Größe Wochentag', d: 'Höhe in Zeichen, jede Stufe ist sichtbar größer', min: 5, max: 63, u: ' hoch', ic: '\uE8E9' },
+  timeSize:    { n: 'Größe Uhrzeit', d: 'Höhe in Zeichen, jede Stufe ist sichtbar größer', min: 5, max: 63, u: ' hoch', ic: '\uE8E9' },
   daySpacing:  { n: 'Abstand Wochentag', d: 'Zusätzlicher Platz zwischen den Buchstaben', min: 0, max: 20, u: '', zero: 'normal', ic: '\uE8AB' },
   timeSpacing: { n: 'Abstand Uhrzeit', d: 'Zusätzlicher Platz zwischen den Ziffern', min: 0, max: 20, u: '', zero: 'normal', ic: '\uE8AB' },
   opacity:     { n: 'Deckkraft', d: 'Weniger lässt das Bild durchscheinen', min: 20, max: 100, u: ' %', ic: '\uE706' },
@@ -242,6 +244,7 @@ const CHECKS = {
   real:       { n: 'Größen ausgleichen', d: 'Zeichen und Bild auf allen Bildschirmen in echter Größe', ic: '\uE9A6' },
   random:     { n: 'Bei jedem Start zufällig wählen', ic: '\uE8B1' },
   clockOn:    { n: 'Uhr anzeigen', d: 'Aus denselben Zeichen wie das Bild', ic: '\uE823' },
+  split:      { n: 'Wochentag und Uhrzeit getrennt verschieben', d: 'Jedes bekommt seinen eigenen Platz', ic: '\uE7C2' },
   day:        { n: 'Wochentag', ic: '\uE787' },
   time:       { n: 'Uhrzeit', ic: '\uE823' },
   dock:       { n: 'Holzsteg für die Desktop-Symbole', d: 'Die Symbole liegen dann auf dem Steg', ic: '\uE8FC' },
@@ -285,6 +288,7 @@ function slider(key, onset = v => send({ t: 'set', k: key, v })) {
   const r = row(key, d, [wrap, val]);
   r._set = v => { if (document.activeElement !== inp || !inp.matches(':active')) inp.value = v; draw(); };
   r._max = (max, v) => { d.max = inp.max = max; r._set(v); };
+  r._range = (g, v) => { d.min = inp.min = g.min; inp.step = g.step; r._max(g.max, v); r.classList.toggle('dis', g.max <= g.min); };
   return r;
 }
 // Diagonale eines Bildschirms: leer = was der Bildschirm selbst meldet
@@ -376,45 +380,72 @@ function fontPick(line, name) {
   };
   return r;
 }
-// Verkleinerter Bildschirm, auf dem man die Uhr mit der Maus oder den Pfeiltasten verschiebt
+// Verkleinerter Bildschirm, auf dem man die Uhr (oder Wochentag und Uhrzeit einzeln) mit der Maus oder den Pfeiltasten verschiebt
 function clockPad() {
-  const pad = el('div', 'pad'), clk = el('img', 'clk');
-  clk.tabIndex = 0; clk.draggable = false; clk.alt = 'Uhr, mit den Pfeiltasten verschieben';
-  pad.append(clk);
+  const pad = el('div', 'pad');
   const clamp = (v, size) => Math.min(100 - size / 2, Math.max(size / 2, v));
-  const move = (x, y) => { const c = S.clock; next = { x: clamp(x, c.w), y: clamp(y, c.h) }; Object.assign(c, next); place(c); if (!timer) timer = setTimeout(() => { timer = 0; setClock(next); }, 40); };
-  const place = c => {
-    clk.style.width = c.w + '%'; clk.style.height = c.h + '%';
-    clk.style.left = clamp(c.x, c.w) - c.w / 2 + '%'; clk.style.top = clamp(c.y, c.h) - c.h / 2 + '%';
+  let grab = null, next = null, timer = 0, sig = '';
+  const place = (img, p) => {
+    img.style.width = p.w + '%'; img.style.height = p.h + '%';
+    img.style.left = p.cx - p.w / 2 + '%'; img.style.top = p.cy - p.h / 2 + '%';
   };
-  let grab = null, next = null, timer = 0;
+  const move = (img, cx, cy) => {
+    const p = img._p; p.cx = clamp(cx, p.w); p.cy = clamp(cy, p.h); place(img, p);
+    next = { ...next, [p.x]: p.cx, [p.y]: p.cy };
+    if (!timer) timer = setTimeout(() => { timer = 0; const v = next; next = null; setClock(v); }, 40);
+  };
+  const at = e => { const b = pad.getBoundingClientRect(); return [(e.clientX - b.left) / b.width * 100, (e.clientY - b.top) / b.height * 100]; };
+  // kleine Schrift ist in der Vorschau nur ein paar Punkte hoch: auch knapp daneben greift noch
+  const near = e => {
+    let best = null, dist = 16;
+    for (const img of pad.children) {
+      const b = img.getBoundingClientRect(), d = Math.hypot(Math.max(b.left - e.clientX, 0, e.clientX - b.right), Math.max(b.top - e.clientY, 0, e.clientY - b.bottom));
+      if (d < dist) { dist = d; best = img; }
+    }
+    return best;
+  };
   pad.addEventListener('pointerdown', e => {
-    const b = pad.getBoundingClientRect(), c = S.clock, px = (e.clientX - b.left) / b.width * 100, py = (e.clientY - b.top) / b.height * 100;
-    // neben die Uhr geklickt: sie springt dorthin und lässt sich gleich weiterziehen
-    grab = e.target === clk ? { dx: clamp(c.x, c.w) - px, dy: clamp(c.y, c.h) - py } : { dx: 0, dy: 0 };
-    pad.setPointerCapture(e.pointerId); pad.classList.add('drag');
-    move(px + grab.dx, py + grab.dy); clk.focus({ preventScroll: true }); e.preventDefault();
+    const img = near(e); if (!img) return;
+    const [x, y] = at(e);
+    grab = { img, dx: img._p.cx - x, dy: img._p.cy - y };
+    pad.setPointerCapture(e.pointerId); pad.classList.add('drag'); img.classList.add('hot');
+    img.focus({ preventScroll: true }); e.preventDefault();
   });
   pad.addEventListener('pointermove', e => {
-    if (!grab) return;
-    const b = pad.getBoundingClientRect();
-    move((e.clientX - b.left) / b.width * 100 + grab.dx, (e.clientY - b.top) / b.height * 100 + grab.dy);
+    if (!grab) { const n = near(e); for (const i of pad.children) i.classList.toggle('hot', i === n); pad.style.cursor = n ? 'grab' : ''; return; }
+    const [x, y] = at(e); move(grab.img, x + grab.dx, y + grab.dy);
   });
+  pad.addEventListener('pointerleave', () => { if (!grab) for (const i of pad.children) i.classList.remove('hot'); });
   for (const t of ['pointerup', 'pointercancel']) pad.addEventListener(t, () => { grab = null; pad.classList.remove('drag'); });
-  clk.addEventListener('keydown', e => {
-    const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
-    if (!d) return;
-    const f = e.shiftKey ? 5 : .5, c = S.clock; e.preventDefault();
-    move(clamp(c.x, c.w) + d[0] * f, clamp(c.y, c.h) + d[1] * f);
+  pad.addEventListener('keydown', e => {
+    const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key], img = e.target;
+    if (!d || !img._p) return;
+    const f = e.shiftKey ? 5 : .5; e.preventDefault();
+    move(img, img._p.cx + d[0] * f, img._p.cy + d[1] * f);
   });
+  pad._busy = () => !!grab || !!timer;
   pad._set = c => {
     pad.style.aspectRatio = c.aspect || 16 / 9;
-    clk.style.display = c.img && c.on ? '' : 'none'; clk.style.opacity = c.opacity / 100;
-    if (clk.src !== c.img) clk.src = c.img || '';
-    place(c);
+    const parts = c.parts || [], now = parts.map(p => p.x).join();
+    if (now !== sig) {
+      sig = now; pad.innerHTML = ''; grab = null;
+      parts.forEach(p => { const i = el('img', 'clk'); i.tabIndex = 0; i.draggable = false; i.alt = (!c.split ? 'Uhr' : p.x === 'dayX' ? 'Wochentag' : 'Uhrzeit') + ', mit den Pfeiltasten verschieben'; pad.append(i); });
+    }
+    parts.forEach((p, n) => {
+      const img = pad.children[n];
+      if (img._p && img._p !== p && pad._busy()) { p.cx = clamp(img._p.cx, p.w); p.cy = clamp(img._p.cy, p.h); }   // wird gerade gezogen
+      img._p = p; img.style.opacity = c.opacity / 100;
+      if (img.src !== p.img) img.src = p.img;
+      place(img, p);
+    });
   };
-  pad._busy = () => !!grab || !!timer;
   return pad;
+}
+// Bereich, der nur aufgeklappt ist, solange er etwas zu sagen hat
+function fold(...rows) {
+  const f = el('div', 'fold'), inner = el('div'); inner.append(...rows); f.append(inner);
+  f._open = v => f.classList.toggle('open', !!v);
+  return f;
 }
 function showClock(st) {
   const c = st.clock, name = (st.scenes.find(x => x.id === st.scene) || {}).name;
@@ -425,14 +456,14 @@ function showClock(st) {
   R.cell._max(max, st.cell); R.cellHint.style.display = max < 32 ? '' : 'none';
   if (!c) return;
   R.clockOn._set(c.on); R.pad._set(c);
-  for (const k of ['day', 'time', 'daySize', 'timeSize', 'daySpacing', 'timeSpacing', 'opacity', 'black', 'english']) R[k]._set(c[k]);
+  for (const k of ['day', 'time', 'split', 'daySpacing', 'timeSpacing', 'opacity', 'black', 'english']) R[k]._set(c[k]);
+  for (const l of ['day', 'time']) if (c[l + 'Sizes']) R[l + 'Size']._range(c[l + 'Sizes'], c[l + 'Size']);
   R.dayFont._set(st); R.timeFont._set(st);
   const list = st.screens || [];
   R.clockScreen.style.display = list.length > 1 && st.mode !== 2 ? '' : 'none';
   R.clockScreen._set([['', 'Automatisch'], ...list.map(m => [m.key, `${m.w} × ${m.h}${m.primary ? ' (Haupt)' : ''}`])], c.screen);
-  R.clockMore.classList.toggle('dis', !c.on);
-  for (const l of ['day', 'time']) for (const k of ['Size', 'Spacing', 'Font']) R[l + k].classList.toggle('dis', !c[l]);
-  R.english.classList.toggle('dis', !c.day);
+  R.clockMore._open(c.on); R.dayMore._open(c.day); R.timeMore._open(c.time); R.splitMore._open(c.day && c.time);
+  R.padHint.textContent = !c.day && !c.time ? 'Wochentag und Uhrzeit sind beide aus.' : (c.split && c.day && c.time ? 'Wochentag und Uhrzeit einzeln' : 'Uhr') + ' mit der Maus an ihren Platz ziehen, feiner geht es mit den Pfeiltasten.';
   // Hintergrund der Vorschau: nur neu holen, wenn ein anderes Bild zu sehen sein muss
   const sig = [st.scene, c.screen, st.mode, st.cell, c.aspect].join();
   if (R.pad._sig !== sig) { R.pad._sig = sig; clearTimeout(R.shotT); R.shotT = setTimeout(() => send({ t: 'shot' }), 600); }
@@ -471,16 +502,23 @@ function build() {
   s = sec('uhr', 'Uhr');
   R.clockHint = el('p', 'hint'); s.append(R.clockHint);
   R.clockBox = el('div'); s.append(R.clockBox);
-  R.clockMore = el('div');
+  R.padHint = el('p', 'hint');
+  R.clockScreen = pick({ n: 'Bildschirm', ic: '\uE7F4' }, clockKey('screen'));
+  R.english = opts('english', clockKey('english'));
+  const lines = [];
+  for (const [l, name] of [['day', 'Wochentag'], ['time', 'Uhrzeit']]) {
+    R[l] = check(l, clockKey(l)); R[l + 'Font'] = fontPick(l, name);
+    for (const k of [l + 'Size', l + 'Spacing']) R[k] = slider(k, clockKey(k));
+    R[l + 'More'] = fold(R[l + 'Font'], R[l + 'Size'], R[l + 'Spacing'], ...(l === 'day' ? [R.english] : []));
+    lines.push(R[l], R[l + 'More']);
+  }
+  R.splitMore = fold(R.split = check('split', clockKey('split')));
+  const all = el('div');
+  R.clockMore = fold(all);
+  all.append(R.pad = clockPad(), R.padHint, R.splitMore, R.clockScreen, ...lines, R.black = opts('black', clockKey('black')), R.opacity = slider('opacity', clockKey('opacity')));
   R.clockBox.append(R.clockOn = check('clockOn', clockKey('on')), R.clockMore);
-  R.clockMore.append(R.pad = clockPad(), el('p', 'hint', 'Uhr mit der Maus an ihren Platz ziehen, feiner geht es mit den Pfeiltasten.'),
-    R.clockScreen = pick({ n: 'Bildschirm', ic: '\uE7F4' }, clockKey('screen')));
-  for (const [l, name] of [['day', 'Wochentag'], ['time', 'Uhrzeit']])
-    R.clockMore.append(R[l] = check(l, clockKey(l)), R[l + 'Font'] = fontPick(l, name),
-      R[l + 'Size'] = slider(l + 'Size', clockKey(l + 'Size')), R[l + 'Spacing'] = slider(l + 'Spacing', clockKey(l + 'Spacing')));
-  R.clockMore.append(R.english = opts('english', clockKey('english')), R.black = opts('black', clockKey('black')), R.opacity = slider('opacity', clockKey('opacity')));
   const cb = el('div', 'btns'), cr = el('button', 'btn', 'Uhr auf Vorgabe zurücksetzen');
-  cr.type = 'button'; cr.onclick = () => send({ t: 'clockReset' }); cb.append(cr); R.clockMore.append(cb);
+  cr.type = 'button'; cr.onclick = () => send({ t: 'clockReset' }); cb.append(cr); all.append(cb);
 
   // Darstellung
   s = sec('darstellung', 'Darstellung');
@@ -581,7 +619,6 @@ if (host) host.addEventListener('message', e => {
   if (m.t === 'state') apply(m.s);
   else if (m.t === 'clock') {
     if (!m.clock !== !S.clock) R.pad._sig = '';
-    if (m.clock && S.clock && R.pad._busy()) { m.clock.x = S.clock.x; m.clock.y = S.clock.y; }   // wird gerade gezogen
     S.clock = m.clock; showClock(S);
   }
   else if (m.t === 'shot') R.pad.style.backgroundImage = `url(${m.img})`;
@@ -597,8 +634,9 @@ function demo(m) {
     // ?stack: Bildschirme übereinander
     screens: new URLSearchParams(location.search).has('stack') ? [{ key: 'a', w: 2880, h: 1800, primary: true, auto: 16, inches: 0, shift: 0, side: 0 }, { key: 'b', w: 1920, h: 1080, primary: false, stacked: true, auto: 0, inches: 27, shift: -142, side: 0 }] : [{ key: 'a', w: 2560, h: 1440, primary: true, auto: 27, inches: 0, shift: 0 }, { key: 'b', w: 3840, h: 2160, primary: false, auto: 0, inches: 15.6, shift: 40 }], look: new URLSearchParams(location.search).get('look') || 'terminal', autostart: true, pauseFull: true, pauseMax: false, autoUpdate: true,
     cellMax: 13, fonts: [{ id: 'lampe', name: 'Lämpchen', letters: true, digits: true }, { id: 'datei:x.ttf', name: 'Beispiel <b>', letters: true, digits: false, imported: true }],
-    clock: { on: true, day: true, time: true, daySize: 7, timeSize: 14, daySpacing: 0, timeSpacing: 2, dayFont: 'datei:x.ttf', timeFont: 'lampe', x: 88, y: 12, screen: '', black: false, opacity: 90, english: true, w: 16, h: 9, aspect: 16 / 9,
-      img: 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 9" preserveAspectRatio="none"><path fill="#fff" d="M1 1h14v2H1zM4 5h3v3H4zM9 5h3v3H9z"/></svg>') },
+    clock: { on: true, day: true, time: true, daySize: 7, timeSize: 14, daySpacing: 0, timeSpacing: 2, dayFont: 'datei:x.ttf', timeFont: 'lampe', split: true, screen: '', black: false, opacity: 90, english: true, aspect: 16 / 9,
+      daySizes: { min: 5, max: 41, step: 1 }, timeSizes: { min: 7, max: 56, step: 7 },
+      parts: [[88, 5, 14, 3, 'dayX', 'dayY'], [40, 60, 18, 8, 'x', 'y']].map(([cx, cy, w, h, x, y]) => ({ cx, cy, w, h, x, y, img: 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 9" preserveAspectRatio="none"><path fill="#fff" d="M1 1h14v2H1zM4 5h3v3H4zM9 5h3v3H9z"/></svg>') })) },
     version: '1.3.0', monitors: '2 Bildschirme nebeneinander, zusammen 5120 × 1440', update: 'aktuell', updateOk: true,
   });
 }

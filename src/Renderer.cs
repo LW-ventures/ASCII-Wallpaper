@@ -37,8 +37,8 @@ internal sealed class Renderer : IDisposable
     double _videoTime, _clipLength = 1;
     (int Scene, int Version) _motif = (-1, 0);   // welche importierten Bilder gerade auf der Grafikkarte liegen
     long _motifRetryAt;
-    (ClockSettings? Settings, string Day, string Time, int Cw, int Ch, int Cols) _maskKey;
-    CellMask? _mask;
+    (ClockSettings? Settings, string Day, string Time, int Cw, int Ch, Rectangle Screen, System.Numerics.Vector2 Offset) _maskKey;
+    ClockLayout? _layout;
     (ClockState? Clock, string Text, int Scene) _shown;     // Stand der Uhr, der zuletzt gezeichnet wurde
 
     public Renderer(SynchronizationContext ui)
@@ -187,16 +187,15 @@ internal sealed class Renderer : IDisposable
     {
         var (cw, ch) = Gpu.CellOn(t.Spec, cellW, cellH);
         var (day, time) = ClockFace.Text(c, DateTime.Now);
-        var key = (c, day, time, cw, ch, t.Width / cw);
+        var key = (c, day, time, cw, ch, new Rectangle(0, 0, t.Width, t.Height), t.Spec.Offset);
         if (_maskKey != key)
         {
             _maskKey = key;
-            try { _mask = ClockFace.Build(c, day, time, cw, ch, t.Width / cw); }
-            catch (Exception ex) { Log.Error("Uhr", ex); _mask = null; }     // lieber keine Uhr als kein Hintergrund
+            try { _layout = ClockFace.Compose(c, day, time, t.Spec.Offset, t.Width, t.Height, cw, ch); }
+            catch (Exception ex) { Log.Error("Uhr", ex); _layout = null; }     // lieber keine Uhr als kein Hintergrund
         }
-        _gpu!.SetClock(_mask);
-        if (_mask == null) return default;
-        return (ClockFace.Place(c, _mask, t.Spec.Offset, t.Width, t.Height, cw, ch), new System.Numerics.Vector4(c.Opacity / 100f, c.Black ? 1 : 0, 0, 0));
+        _gpu!.SetClock(_layout?.Mask);
+        return (_layout?.ShaderBox ?? default, new System.Numerics.Vector4(c.Opacity / 100f, c.Black ? 1 : 0, 0, 0));
     }
 
     void TakeShot(Target t, SceneInfo scene, int cw, int ch)

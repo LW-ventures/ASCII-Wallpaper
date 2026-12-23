@@ -19,13 +19,17 @@ internal sealed record ClockSettings
     public string TimeFont { get; set; } = ClockFonts.Lamp;
     public double X { get; set; } = 50;            // Mitte der Uhr, % des Bildschirms
     public double Y { get; set; } = 12;
+    /// <summary>Wochentag und Uhrzeit einzeln platziert: X/Y gilt dann nur für die Uhrzeit, DayX/DayY für den Wochentag.</summary>
+    public bool Split { get; set; }
+    public double DayX { get; set; } = 50;
+    public double DayY { get; set; } = 6;
     /// <summary>Bildschirm (MonitorInfo.Key), leer = automatisch.</summary>
     public string Screen { get; set; } = "";
     public bool Black { get; set; }
     public int Opacity { get; set; } = 90;
     public bool English { get; set; }
 
-    public const int MinSize = 5, MaxSize = 60, MaxSpacing = 20;
+    public const int MinSize = 5, MaxSize = 63, MaxSpacing = 20;
     /// <summary>Gröbere Zeichen machen die Uhr riesig; solange sie an ist, gilt höchstens diese Zeichengröße.</summary>
     public const int MaxCell = 13;
 
@@ -39,14 +43,19 @@ internal sealed record ClockSettings
         DayFont = DayFont ?? ClockFonts.Lamp,
         TimeFont = TimeFont ?? ClockFonts.Lamp,
         Screen = Screen ?? "",
-        X = double.IsFinite(X) ? Math.Clamp(X, 0, 100) : 50,
-        Y = double.IsFinite(Y) ? Math.Clamp(Y, 0, 100) : 12,
+        X = Percent(X, 50),
+        Y = Percent(Y, 12),
+        DayX = Percent(DayX, 50),
+        DayY = Percent(DayY, 6),
         Opacity = Math.Clamp(Opacity, 20, 100),
     };
+
+    static double Percent(double v, double def) => double.IsFinite(v) ? Math.Clamp(v, 0, 100) : def;
 
     /// <summary>
     /// Vorgabe aus motiv.json, alles darin ist freiwillig:
     /// "uhr": {"an":true,"x":90,"y":10,"tag":7,"zeit":14,"schwarz":false,"deckkraft":90,"sprache":"en"}
+    /// und für einen eigenen Platz des Wochentags "getrennt":true,"tagX":90,"tagY":5
     /// </summary>
     public static ClockSettings FromMotif(JsonElement e)
     {
@@ -58,6 +67,9 @@ internal sealed record ClockSettings
             On = Flag("an", d.On),
             X = Num("x", d.X),
             Y = Num("y", d.Y),
+            Split = Flag("getrennt", d.Split),
+            DayX = Num("tagX", d.DayX),
+            DayY = Num("tagY", d.DayY),
             DaySize = (int)Num("tag", d.DaySize),
             TimeSize = (int)Num("zeit", d.TimeSize),
             Black = Flag("schwarz", d.Black),
@@ -76,32 +88,61 @@ internal static class ClockFace
     public static (string Day, string Time) Text(ClockSettings c, DateTime now) =>
         (c.Day ? (c.English ? En : De)[(int)now.DayOfWeek] : "", c.Time ? now.ToString("HH':'mm", CultureInfo.InvariantCulture) : "");
 
-    /// <param name="cw">Größe einer Zelle in Pixeln.</param>
-    /// <param name="cols">So viele Zellen hat der Bildschirm nebeneinander; breitere Zeilen werden kleiner gesetzt.</param>
-    /// <returns>null, wenn nichts anzuzeigen ist.</returns>
-    public static CellMask? Build(ClockSettings c, string day, string time, int cw, int ch, int cols)
+    /// <summary>Größte Höhe, in der jeder Wochentag bzw. jede Uhrzeit auf den Bildschirm passt.</summary>
+    static int MaxSize(ClockFont font, string[] texts, int spacing, double aspect, int cols, int rows)
     {
-        double aspect = cw / (double)ch;
-        CellMask? a = day == "" ? null : Line(c.DayFont, day, c.DaySize, c.DaySpacing, aspect, cols);
-        CellMask? b = time == "" ? null : Line(c.TimeFont, time, c.TimeSize, c.TimeSpacing, aspect, cols);
-        if (a == null || b == null) return a ?? b;
-        int gap = Math.Max(2, (a.H + b.H) / 6);
-        var all = new CellMask(Math.Max(a.W, b.W), a.H + gap + b.H);
-        all.Paste(a, (all.W - a.W) / 2, 0);
-        all.Paste(b, (all.W - b.W) / 2, a.H + gap);
-        return all;
+        for (int size = font.Snap(ClockSettings.MaxSize); size > font.MinSize; size -= font.Step)
+            if (size <= rows && texts.All(t => font.Width(t, size, aspect, spacing) <= cols)) return size;
+        return font.MinSize;
     }
 
-    static CellMask Line(string fontId, string text, int size, int spacing, double aspect, int cols)
+    static ClockLine Line(string fontId, string text, string[] all, int size, int spacing, double aspect, int cols, int rows)
     {
-        var font = ClockFonts.Get(fontId, text);
-        int room = Math.Max(10, cols - 2);
-        while (true)
+        var font = ClockFonts.Get(fontId, all[0]);
+        int max = MaxSize(font, all, spacing, aspect, cols, rows);
+        size = Math.Min(font.Snap(size), max);
+        while (spacing > 0 && all.Any(t => font.Width(t, size, aspect, spacing) > cols)) spacing--;
+        return new ClockLine(text == "" ? null : font.Render(text, size, aspect, spacing), size, font.MinSize, max, font.Step);
+    }
+
+    /// <param name="offset">Lage des Bildschirms in der Gesamtfläche, in Pixeln.</param>
+    /// <param name="cw">Größe einer Zelle in Pixeln.</param>
+    public static ClockLayout Compose(ClockSettings c, string day, string time, Vector2 offset, int width, int height, int cw, int ch)
+    {
+        double aspect = cw / (double)ch;
+        int cols = Math.Max(10, width / cw - 2), rows = Math.Max(7, height / ch - 2);
+        var a = Line(c.DayFont, day, c.English ? En : De, c.DaySize, c.DaySpacing, aspect, cols, rows);
+        var b = Line(c.TimeFont, time, new[] { "00:00" }, c.TimeSize, c.TimeSpacing, aspect, cols, rows);
+
+        // Lage im Zeichenraster der Gesamtfläche; alles bleibt ganz auf dem Bildschirm
+        static int Fit(double center, int size, double from, double to) =>
+            Math.Max((int)Math.Ceiling(from), Math.Min((int)Math.Floor(to) - size, (int)Math.Round(center - size / 2.0)));
+        Rectangle Place(double x, double y, int w, int h) => new(
+            Fit((offset.X + x / 100 * width) / cw, w, offset.X / (double)cw, (offset.X + width) / (double)cw),
+            Fit((offset.Y + y / 100 * height) / ch, h, offset.Y / (double)ch, (offset.Y + height) / (double)ch), w, h);
+
+        Rectangle ra = default, rb = default;
+        if (a.Mask != null && b.Mask != null && !c.Split)
         {
-            var m = font.Render(text, size, aspect, spacing);
-            if (m.W <= room || (size <= ClockSettings.MinSize && spacing == 0)) return m;
-            if (spacing > 0) spacing--; else size--;
+            int gap = Math.Max(2, (a.Mask.H + b.Mask.H) / 6), w = Math.Max(a.Mask.W, b.Mask.W);
+            var block = Place(c.X, c.Y, w, a.Mask.H + gap + b.Mask.H);
+            ra = new Rectangle(block.X + (w - a.Mask.W) / 2, block.Y, a.Mask.W, a.Mask.H);
+            rb = new Rectangle(block.X + (w - b.Mask.W) / 2, block.Y + a.Mask.H + gap, b.Mask.W, b.Mask.H);
         }
+        else
+        {
+            if (a.Mask != null) ra = c.Split ? Place(c.DayX, c.DayY, a.Mask.W, a.Mask.H) : Place(c.X, c.Y, a.Mask.W, a.Mask.H);
+            if (b.Mask != null) rb = Place(c.X, c.Y, b.Mask.W, b.Mask.H);
+        }
+        var box = a.Mask == null ? rb : b.Mask == null ? ra : Rectangle.Union(ra, rb);
+        CellMask? all = null;
+        if (box.Width > 0)
+        {
+            all = new CellMask(box.Width, box.Height);
+            if (a.Mask != null) all.Paste(a.Mask, ra.X - box.X, ra.Y - box.Y);
+            if (b.Mask != null) all.Paste(b.Mask, rb.X - box.X, rb.Y - box.Y);
+        }
+        return new ClockLayout(all, box, a, ra, b, rb);
     }
 
     /// <summary>
@@ -121,20 +162,16 @@ internal static class ClockFace
         }
         return Math.Max(best, 0);
     }
+}
 
-    /// <summary>Lage im Zeichenraster der Gesamtfläche: erste Zelle x, y, Breite, Höhe. Die Uhr bleibt immer ganz auf dem Bildschirm.</summary>
-    public static Vector4 Place(ClockSettings c, CellMask m, Vector2 offset, int width, int height, int cw, int ch)
-    {
-        static float Fit(double center, int size, double from, double to)
-        {
-            int min = (int)Math.Ceiling(from), max = (int)Math.Floor(to) - size;
-            return Math.Max(min, Math.Min(max, (int)Math.Round(center - size / 2.0)));
-        }
-        return new Vector4(
-            Fit((offset.X + c.X / 100 * width) / cw, m.W, offset.X / (double)cw, (offset.X + width) / (double)cw),
-            Fit((offset.Y + c.Y / 100 * height) / ch, m.H, offset.Y / (double)ch, (offset.Y + height) / (double)ch),
-            m.W, m.H);
-    }
+/// <summary>Eine Zeile der Uhr. Mask = null: ausgeschaltet. Size ist die wirkliche Höhe, Min/Max/Step sind die wählbaren Höhen.</summary>
+internal sealed record ClockLine(CellMask? Mask, int Size, int Min, int Max, int Step);
+
+/// <summary>Fertige Uhr: Bild und Lage im Zeichenraster der Gesamtfläche (Mask = null: nichts anzuzeigen).</summary>
+internal sealed record ClockLayout(CellMask? Mask, Rectangle Box, ClockLine Day, Rectangle DayBox, ClockLine Time, Rectangle TimeBox)
+{
+    /// <summary>Lage für den Shader.</summary>
+    public Vector4 ShaderBox => Mask == null ? Vector4.Zero : new Vector4(Box.X, Box.Y, Box.Width, Box.Height);
 }
 
 /// <summary>

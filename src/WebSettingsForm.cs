@@ -217,14 +217,40 @@ internal sealed class WebSettingsForm : Form, ISettingsWindow
                 case "timeFont": c.TimeFont = p.Value.GetString() ?? ClockFonts.Lamp; break;
                 case "x": c.X = p.Value.GetDouble(); break;
                 case "y": c.Y = p.Value.GetDouble(); break;
+                case "dayX": c.DayX = p.Value.GetDouble(); break;
+                case "dayY": c.DayY = p.Value.GetDouble(); break;
+                case "split": c.Split = p.Value.GetBoolean(); break;
                 case "screen": c.Screen = p.Value.GetString() ?? ""; break;
                 case "black": c.Black = p.Value.GetBoolean(); break;
                 case "opacity": c.Opacity = p.Value.GetInt32(); break;
                 case "english": c.English = p.Value.GetBoolean(); break;
             }
+        if (c.Split && !old.Split)
+        {
+            // beim Trennen bleibt erst einmal beides, wo es gerade steht
+            var now = LayoutOf(old with { Day = true, Time = true }, out var it, out int cw, out int ch);
+            (c.DayX, c.DayY) = Center(now.DayBox, it, cw, ch);
+            (c.X, c.Y) = Center(now.TimeBox, it, cw, ch);
+        }
         _s.Clocks[_s.Scene] = c.Checked();
         ClockChanged();
     }
+
+    /// <summary>Die Uhr so, wie sie gerade auf ihrem Bildschirm steht.</summary>
+    ClockLayout LayoutOf(ClockSettings c, out ScreenLayout.Item it, out int cw, out int ch)
+    {
+        var items = ScreenLayout.Compute(_s);
+        string? device = c.Screen == "" ? null : MonitorInfo.All(_s).FirstOrDefault(m => m.Key == c.Screen)?.Device;
+        it = items.FirstOrDefault(i => i.Device == device) ?? items[ClockFace.AutoScreen(items.Select(i => i.Screen).ToList())];
+        int cell = _s.EffectiveCell(Scenes.Get(_s.Scene));
+        (cw, ch) = Gpu.CellOn(new TargetSpec(IntPtr.Zero, it.Device, it.Screen, it.Offset, it.Canvas, it.Seed, it.Scale), AppSettings.CellWidthFor(cell), cell);
+        var (day, time) = ClockFace.Text(c, DateTime.Now);
+        return ClockFace.Compose(c, day, time, it.Offset, it.Screen.Width, it.Screen.Height, cw, ch);
+    }
+
+    static (double X, double Y) Center(Rectangle box, ScreenLayout.Item it, int cw, int ch) => (
+        100 * ((box.X + box.Width / 2.0) * cw - it.Offset.X) / it.Screen.Width,
+        100 * ((box.Y + box.Height / 2.0) * ch - it.Offset.Y) / it.Screen.Height);
 
     void ClockChanged()
     {
@@ -239,25 +265,27 @@ internal sealed class WebSettingsForm : Form, ISettingsWindow
     {
         var scene = Scenes.Get(_s.Scene);
         if (_s.ClockFor(scene) is not { } c) return null;
-        var items = ScreenLayout.Compute(_s);
-        string? device = c.Screen == "" ? null : MonitorInfo.All(_s).FirstOrDefault(m => m.Key == c.Screen)?.Device;
-        var it = items.FirstOrDefault(i => i.Device == device) ?? items[ClockFace.AutoScreen(items.Select(i => i.Screen).ToList())];
-        int cell = _s.EffectiveCell(scene);
-        var (cw, ch) = Gpu.CellOn(new TargetSpec(IntPtr.Zero, it.Device, it.Screen, it.Offset, it.Canvas, it.Seed, it.Scale), AppSettings.CellWidthFor(cell), cell);
-        var (day, time) = ClockFace.Text(c, DateTime.Now);
-        double w = 0, h = 0;
-        string img = "";
-        if (ClockFace.Build(c, day, time, cw, ch, it.Screen.Width / cw) is { } mask)
+        var l = LayoutOf(c, out var it, out int cw, out int ch);
+        // Teile, die sich einzeln ziehen lassen: x/y heißen so wie die Felder, die dabei geändert werden
+        object Part(string x, string y, CellMask mask, Rectangle box)
         {
-            w = 100.0 * mask.W * cw / it.Screen.Width;
-            h = 100.0 * mask.H * ch / it.Screen.Height;
-            img = MaskImage(mask, c.Black);
+            var (cx, cy) = Center(box, it, cw, ch);
+            return new { x, y, cx, cy, w = 100.0 * mask.W * cw / it.Screen.Width, h = 100.0 * mask.H * ch / it.Screen.Height, img = MaskImage(mask, c.Black) };
+        }
+        var parts = new List<object>();
+        if (!c.Split) { if (l.Mask != null) parts.Add(Part("x", "y", l.Mask, l.Box)); }
+        else
+        {
+            if (l.Day.Mask != null) parts.Add(Part("dayX", "dayY", l.Day.Mask, l.DayBox));
+            if (l.Time.Mask != null) parts.Add(Part("x", "y", l.Time.Mask, l.TimeBox));
         }
         return new
         {
-            on = c.On, day = c.Day, time = c.Time, daySize = c.DaySize, timeSize = c.TimeSize, daySpacing = c.DaySpacing, timeSpacing = c.TimeSpacing,
-            dayFont = c.DayFont, timeFont = c.TimeFont, x = c.X, y = c.Y, screen = c.Screen, black = c.Black, opacity = c.Opacity, english = c.English,
-            w, h, img, aspect = it.Screen.Width / (double)it.Screen.Height,
+            on = c.On, day = c.Day, time = c.Time, daySize = l.Day.Size, timeSize = l.Time.Size, daySpacing = c.DaySpacing, timeSpacing = c.TimeSpacing,
+            dayFont = c.DayFont, timeFont = c.TimeFont, split = c.Split, screen = c.Screen, black = c.Black, opacity = c.Opacity, english = c.English,
+            daySizes = new { min = l.Day.Min, max = l.Day.Max, step = l.Day.Step },
+            timeSizes = new { min = l.Time.Min, max = l.Time.Max, step = l.Time.Step },
+            parts, aspect = it.Screen.Width / (double)it.Screen.Height,
         };
     }
 
