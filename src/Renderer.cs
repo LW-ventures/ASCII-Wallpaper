@@ -152,11 +152,12 @@ internal sealed class Renderer : IDisposable
         if (Environment.TickCount64 < _motifRetryAt) return false;
         try
         {
-            _gpu!.UploadMotif(Motif.Load(scene.Id));
+            _gpu!.Prepare(scene);
+            _gpu.UploadMotif(Motif.Load(scene.Id));
             _motif = (scene.Id, version);
             _motifRetryAt = 0;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or MotifException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or MotifException or InvalidOperationException)
         {
             Log.Error($"Motiv {scene.Name} laden", ex);
             _motifRetryAt = Environment.TickCount64 + 60_000;

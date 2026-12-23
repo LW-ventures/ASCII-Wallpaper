@@ -242,6 +242,8 @@ function send(m) {
 document.addEventListener('keydown', e => { if (e.key === 'Escape') send({ t: 'close' }); });
 const $ = (s, r = document) => r.querySelector(s);
 const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
+// Motivnamen können aus einer importierten Datei stammen: nie als HTML einsetzen
+const esc = t => t.replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
 
 function row(key, def, ctl, cls = '') {
   const r = el('div', 'row ' + cls);
@@ -403,10 +405,10 @@ function apply(st) {
   document.body.dataset.look = st.look;
   if (first || R.scenes.childElementCount !== st.scenes.length) {
     R.scenes.innerHTML = '';
-    st.scenes.forEach(x => { const b = el('button', '', x.name); b.type = 'button'; b.dataset.v = x.id; b.onclick = () => { send({ t: 'set', k: 'scene', v: x.id }); showScene(x.id); }; R.scenes.append(b); });
+    st.scenes.forEach(x => { const b = el('button', '', esc(x.name)); b.type = 'button'; b.dataset.v = x.id; b.onclick = () => { send({ t: 'set', k: 'scene', v: x.id }); showScene(x.id); }; R.scenes.append(b); });
     R.poolList.innerHTML = '';
     st.scenes.forEach(x => {
-      CHECKS['pool' + x.id] = { n: x.name };
+      CHECKS['pool' + x.id] = { n: esc(x.name) };
       const r = check('pool' + x.id);
       r.onclick = () => {
         const ex = new Set(S.exclude || []);

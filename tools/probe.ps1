@@ -32,12 +32,38 @@ Bild 2048 1024 'teile.png' {
 Bild 1280 360 'vorschau.png' { param($g) Fill $g 255 30 60 120 0 0 1280 360; Fill $g 255 200 220 255 300 160 260 50 }
 $v = [Drawing.Image]::FromFile((Join-Path $tmp 'vorschau.png')); $v.Save((Join-Path $tmp 'vorschau.jpg'), [Drawing.Imaging.ImageFormat]::Jpeg); $v.Dispose()
 '{"format":1,"szene":5}' | Set-Content (Join-Path $tmp 'motiv.json') -Encoding utf8NoBOM
+function Packen($file, $names) {
+    if (Test-Path $file) { Remove-Item $file }
+    $zip = [IO.Compression.ZipFile]::Open($file, 'Create')
+    foreach ($f in $names) { [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, (Join-Path $tmp $f), $f) }
+    $zip.Dispose()
+}
+$alle = 'motiv.json', 'grund.png', 'teile.png', 'vorschau.jpg'
 $motiv = Join-Path $Out 'platzhalter.motiv'
-$zip = [IO.Compression.ZipFile]::Open($motiv, 'Create')
-foreach ($f in 'motiv.json', 'grund.png', 'teile.png', 'vorschau.jpg') { [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, (Join-Path $tmp $f), $f) }
-$zip.Dispose()
+Packen $motiv $alle
 
-if (Test-Path (Join-Path $env:LOCALAPPDATA 'AsciiWallpaper\Motive\5.motiv')) { throw 'Hier ist schon ein Motiv importiert, der Probelauf würde es ersetzen.' }
+# Motiv mit eigener Bewegung (Format 2): Streifen, Grundbild und ein wanderndes Teil
+'{"format":2,"szene":900,"name":"Probe <b>& eigene</b>","zeichen":[".:~+ox",".:~+*ox%#08@"]}' | Set-Content (Join-Path $tmp 'motiv.json') -Encoding utf8NoBOM
+@'
+void Scene(float2 p, float2 cell, out float3 col, out float glyph)
+{
+    float2 q = p / float2(CanvasSize.x / CanvasSize.y, 1.0);
+    float3 c = q.x < 0.5 ? BaseTex.SampleLevel(Lin, q, 3.0).rgb : float3(0.1, 0.3, 0.6) * (0.6 + 0.4 * sin(q.y * 40.0 + Time));
+    float4 t = PartsTex.SampleLevel(Lin, frac(q + float2(Time * 0.05, 0.0)), 2.0);
+    c = c * (1.0 - t.a) + t.rgb + 0.1 * fbm(p * 8.0);
+    glyph = pick(q.x < 0.5 ? RAMP1 : RAMP0, dot(c, 0.333) * 1.6);
+    col = c * 1.6;
+}
+'@ | Set-Content (Join-Path $tmp 'szene.hlsl') -Encoding utf8NoBOM
+$eigen = Join-Path $Out 'eigene-bewegung.motiv'
+Packen $eigen ($alle + 'szene.hlsl')
+'void Scene(float2 p, float2 cell, out float3 col, out float glyph) { col = gibtEsNicht; glyph = 0; }' | Set-Content (Join-Path $tmp 'szene.hlsl')
+Packen (Join-Path $tmp 'fehler.motiv') ($alle + 'szene.hlsl')
+'{"format":3,"szene":901}' | Set-Content (Join-Path $tmp 'motiv.json') -Encoding utf8NoBOM
+Packen (Join-Path $tmp 'zukunft.motiv') $alle
+
+$ordner = Join-Path $env:LOCALAPPDATA 'AsciiWallpaper\Motive'
+if ((Test-Path "$ordner\5.motiv") -or (Test-Path "$ordner\900.motiv")) { throw 'Hier ist schon ein Motiv importiert, der Probelauf würde es ersetzen.' }
 $script:bad = 0
 function Run($name, $want, [string[]]$a) {
     $sw = [Diagnostics.Stopwatch]::StartNew()
@@ -57,20 +83,30 @@ Run 'Afterburner, nebeneinander rechts' 0 '--snapshot', "$Out\rechts.png", '--sc
 Run 'Fenster ohne Motiv' 0 '--settings-shot-web', "$Out\fenster-ohne.png"
 Set-Content (Join-Path $tmp 'kaputt.motiv') 'das ist kein Motiv'
 Run 'kaputte Datei wird abgelehnt' 1 '--import-motif', (Join-Path $tmp 'kaputt.motiv')
+Run 'fehlerhafte Bewegung wird abgelehnt' 1 '--import-motif', (Join-Path $tmp 'fehler.motiv')
+Run 'neueres Format wird abgelehnt' 1 '--import-motif', (Join-Path $tmp 'zukunft.motiv')
+Run 'eigene Bewegung aus der Datei' 0 '--snapshot', "$Out\eigen.png", '--motiv', $eigen, '--size', '1920x1080', '--cell', '8', '--time', '2.2'
+Run 'Import eigene Bewegung' 0 '--import-motif', $eigen
+Run 'eigene Bewegung nach dem Import' 0 '--snapshot', "$Out\eigen-importiert.png", '--scene', '900', '--size', '1920x1080', '--cell', '8', '--time', '2.2'
 Run 'Import' 0 '--import-motif', $motiv
 Run 'Afterburner nach dem Import' 0 '--snapshot', "$Out\importiert.png", '--scene', '5', '--size', '1920x1080', '--cell', '8', '--time', '2.2'
 Run 'Fenster mit Motiv' 0 '--settings-shot-web', "$Out\fenster-terminal.png"
 Run 'Fenster mit Motiv (Windows-Look)' 0 '--settings-shot-web', "$Out\fenster-windows.png", 'windows'
 Run 'altes Fenster' 0 '--settings-shot', "$Out\fenster-alt.png"
 # Nicht über die Prüfsumme: Windows zeichnet einzelne Zeichen nicht bei jedem Start auf den Bildpunkt gleich
-$a = [Drawing.Bitmap]::new("$Out\einzeln.png"); $b = [Drawing.Bitmap]::new("$Out\importiert.png"); $anders = 0
-for ($y = 1; $y -lt $a.Height; $y += 5) { for ($x = 1; $x -lt $a.Width; $x += 7) {
-    $p = $a.GetPixel($x, $y); $q = $b.GetPixel($x, $y)
-    if ([Math]::Max([Math]::Max([Math]::Abs($p.R - $q.R), [Math]::Abs($p.G - $q.G)), [Math]::Abs($p.B - $q.B)) -gt 24) { $anders++ }
-} }
-$a.Dispose(); $b.Dispose()
-if ($anders) { $script:bad++; "FEHLER  importiertes Motiv sieht anders aus als die Datei ($anders Punkte)" } else { 'ok      importiertes Motiv sieht aus wie die Datei' }
-Remove-Item (Join-Path $env:LOCALAPPDATA 'AsciiWallpaper\Motive\5.motiv') -ErrorAction SilentlyContinue
+function Gleich($name, $eins, $zwei) {
+    $a = [Drawing.Bitmap]::new("$Out\$eins"); $b = [Drawing.Bitmap]::new("$Out\$zwei"); $anders = 0; $hell = 0
+    for ($y = 1; $y -lt $a.Height; $y += 5) { for ($x = 1; $x -lt $a.Width; $x += 7) {
+        $p = $a.GetPixel($x, $y); $q = $b.GetPixel($x, $y)
+        if ($p.R + $p.G + $p.B -gt 60) { $hell++ }
+        if ([Math]::Max([Math]::Max([Math]::Abs($p.R - $q.R), [Math]::Abs($p.G - $q.G)), [Math]::Abs($p.B - $q.B)) -gt 24) { $anders++ }
+    } }
+    $a.Dispose(); $b.Dispose()
+    if ($anders -or -not $hell) { $script:bad++; "FEHLER  $($name): importiert sieht anders aus als die Datei ($anders Punkte) oder leer ($hell hell)" } else { "ok      $($name): importiert sieht aus wie die Datei" }
+}
+Gleich 'Afterburner' 'einzeln.png' 'importiert.png'
+Gleich 'eigene Bewegung' 'eigen.png' 'eigen-importiert.png'
+Remove-Item "$ordner\5.motiv", "$ordner\900.motiv" -ErrorAction SilentlyContinue
 $log = Join-Path $env:LOCALAPPDATA 'AsciiWallpaper\AsciiWallpaper.log'
 if (Test-Path $log) { '--- Log'; Get-Content $log }
 if ($script:bad) { throw "$script:bad Prüfungen fehlgeschlagen" }
