@@ -16,7 +16,12 @@ internal static class VideoAsset
     // Die vorhandene Video-Infrastruktur bedient sowohl Brandung als auch das statische Miami-Bild.
     public static string PathForScene(int sceneId)
     {
-        string resource = sceneId == 4 ? "miami-vice.mp4" : "brandung.mp4";
+        string resource = sceneId switch
+        {
+            4 => "miami-vice.mp4",
+            6 => "top-gun.mp4",
+            _ => "brandung.mp4"
+        };
         lock (Gate)
         {
             string dir = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AsciiWallpaper");

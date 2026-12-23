@@ -843,6 +843,70 @@ void Scene(float2 p, float2 cell, out float3 col, out float glyph)
 }
 #endif
 
+#if SCENE == 6
+// ---------------------------------------------------------------- Szene 6: Top Gun – WanGP-Video
+// Das Video wird bildfüllend und ohne Verzerrung dargestellt. Auf einem Monitor
+// wird seitlich beschnitten; auf einer breiten Gesamtfläche oben/unten.
+Texture2DArray<float>  VideoY  : register(t2);
+Texture2DArray<float2> VideoUV : register(t3);
+
+float3 TopGunNv12ToRgb(float y, float2 uv)
+{
+    y = (y - 16.0 / 255.0) * (255.0 / 219.0);
+    uv = (uv - 128.0 / 255.0) * (255.0 / 224.0);
+    return saturate(float3(y + 1.5748 * uv.y,
+                           y - 0.1873 * uv.x - 0.4681 * uv.y,
+                           y + 1.8556 * uv.x));
+}
+
+void Scene(float2 p, float2 cell, out float3 col, out float glyph)
+{
+    float screenAspect = CanvasSize.x / max(CanvasSize.y, 1.0);
+    float imageAspect = VideoSize.x / max(VideoSize.y, 1.0);
+    float2 uv = float2(p.x / max(screenAspect, 0.001), p.y);
+
+    // Cover: Seitenverhältnis erhalten, Überstand mittig beschneiden.
+    if (screenAspect > imageAspect)
+    {
+        float visibleY = imageAspect / screenAspect;
+        uv.y = (uv.y - 0.5) * visibleY + 0.5;
+    }
+    else
+    {
+        float visibleX = screenAspect / imageAspect;
+        uv.x = (uv.x - 0.5) * visibleX + 0.5;
+    }
+    float2 halfTexel = 0.5 / max(VideoSize, float2(1.0, 1.0));
+    // Oberste Quellzeilen auslassen: verhindert den durchgehenden Streifen am oberen Bildrand.
+    uv.y = min(uv.y + 4.0 / max(VideoSize.y, 1.0), 1.0 - halfTexel.y);
+    uv = clamp(uv, halfTexel, 1.0 - halfTexel);
+
+    float f = VideoFrame;
+    float f0 = floor(f);
+    float blend = frac(f);
+    if (f0 >= VideoFrames) f0 = 0.0;
+    float f1 = f0 + 1.0;
+    if (f1 >= VideoFrames) f1 = 0.0;
+
+    float y0 = VideoY.SampleLevel(Lin, float3(uv, f0), 0);
+    float y1 = VideoY.SampleLevel(Lin, float3(uv, f1), 0);
+    float2 uv0 = VideoUV.SampleLevel(Lin, float3(uv, f0), 0);
+    float2 uv1 = VideoUV.SampleLevel(Lin, float3(uv, f1), 0);
+    float y = lerp(y0, y1, blend);
+    float2 chroma = lerp(uv0, uv1, blend);
+    float3 c = TopGunNv12ToRgb(y, chroma);
+
+    // Natürliche Farbwiedergabe – keine Neon-Verstärkung.
+    float lum = dot(c, float3(0.2126, 0.7152, 0.0722));
+    float jitter = hash12(cell + 0.5) - 0.5;
+    if (lum < 0.010) { col = c; glyph = 0.0; return; }
+    float ramp = pow(saturate(lum * 1.12), 0.82) + 0.025
+               + jitter * (0.04 + 0.055 * saturate(1.0 - lum * 3.0));
+    glyph = pick(RAMP1, ramp);
+    col = c * 1.62 + 0.002;
+}
+#endif
+
 #if SCENE >= 100 && defined(HAS_SCENE)
 // ---------------------------------------------------------------- Motiv mit eigener Bewegung
 // Bilder aus der .motiv-Datei (Farbe mit Alpha verrechnet, wenn das Motiv es so erwartet) und die Werkzeuge oben.

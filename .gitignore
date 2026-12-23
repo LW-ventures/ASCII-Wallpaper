@@ -9,3 +9,6 @@ settings.json
 *.motiv
 Release/
 Alte-Versionen/
+.vs/
+bin/
+obj/
