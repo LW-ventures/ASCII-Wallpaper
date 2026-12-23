@@ -235,9 +235,11 @@ internal static class Program
                 s.Scene = 0;
                 Check("Brandung bringt eine Uhr mit, die erst einmal aus ist", s.ClockFor(Scenes.Get(0)) is { On: false });
                 renderer.Apply(s);
-                await Task.Delay(2500);
+                await Task.Delay(6000);
                 using var beach = Grab("lauf-5c-brandung-ohne-uhr.png");
-                s.Clocks[0] = s.ClockFor(Scenes.Get(0))! with { On = true, X = 80, Y = 80, Black = true }; renderer.Apply(s);
+                using var black = new Bitmap(beach.Width, beach.Height);
+                Check($"Brandung erscheint auch bei Pause ({Diff(black, beach)} Punkte)", Diff(black, beach) > 200);
+                s.Clocks[0] = s.ClockFor(Scenes.Get(0))! with { On = true, X = 80, Y = 80 }; renderer.Apply(s);
                 await Task.Delay(1000);
                 using var beachClock = Grab("lauf-5d-brandung-mit-uhr.png");
                 Check($"Brandung zeigt ihre eigene Uhr ({Diff(beach, beachClock)} Punkte)", Diff(beach, beachClock) > 50);

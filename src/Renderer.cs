@@ -131,9 +131,11 @@ internal sealed class Renderer : IDisposable
                     if (!UpdateMotif(scene)) scene = Scenes.All[0];
                     int cw = _cellW, ch = _cellH;
                     UpdateVideo(scene, dt * _speed);
+                    // Bei Pause wird nur einmal gezeichnet: erst, wenn das Video geladen ist, sonst bliebe das Bild schwarz
+                    bool loading = still && _clipLoad != null;
                     var clockTarget = ClockTarget(uhr);
-                    if (shot) TakeShot(clockTarget, scene, cw, ch);
-                    bool Skip(Target t) => paused.Contains(t.Spec.Device) || clockOnly && t != clockTarget;
+                    if (shot && !loading) TakeShot(clockTarget, scene, cw, ch);
+                    bool Skip(Target t) => loading || paused.Contains(t.Spec.Device) || clockOnly && t != clockTarget;
                     foreach (var t in _targets)
                     {
                         if (Skip(t)) continue;

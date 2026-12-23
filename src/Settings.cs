@@ -119,7 +119,6 @@ internal sealed class AppSettings
     /// <summary>Aussehen des Einstellungsfensters: "terminal" (Standard) oder "windows" (wie Windows 11).</summary>
     public string Look { get; set; } = "terminal";
 
-    [System.Text.Json.Serialization.JsonIgnore]
     /// <summary>Uhr je Motiv (Schlüssel: Nummer des Motivs), nur wenn etwas an der Vorgabe geändert wurde.</summary>
     public Dictionary<int, ClockSettings> Clocks { get; set; } = new();
 
