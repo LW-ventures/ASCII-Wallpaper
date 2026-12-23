@@ -1,4 +1,4 @@
-﻿using System.Runtime.InteropServices;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
@@ -238,9 +238,11 @@ internal sealed class WebSettingsForm : Form, ISettingsWindow
         {
             id = x.Id,
             name = x.Name,
-            img = x.Imported
-                ? $"{Host}{MotifImg}{x.Id}.jpg?v={Motif.Version}"
-                : Host + "img/" + (x.Id switch { 3 => "koi", 4 => "miami", _ => "brandung" }) + ".jpg",
+            img = x.Id == 6
+                ? Host + "img/top-gun.jpg"
+                : x.Imported
+                    ? $"{Host}{MotifImg}{x.Id}.jpg?v={Motif.Version}"
+                    : Host + "img/" + (x.Id switch { 3 => "koi", 4 => "miami", _ => "brandung" }) + ".jpg",
             imported = x.Imported,
             pos = x.Id == 3 ? "75% 50%" : x.Imported ? "12% 50%" : "",
         });

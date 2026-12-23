@@ -1,4 +1,4 @@
-﻿using System.Drawing.Drawing2D;
+using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Drawing.Text;
 using System.Numerics;
@@ -445,7 +445,11 @@ internal sealed class Gpu : IDisposable
             // Koi-Teich: leichtes Schwenken wie im Wind (Pixel); Zeichen werden nur verschoben, nicht neu gesetzt
             Pad = scene.Id == 3 ? KoiCam(PanClock) * scale : Vector3.Zero,
             Dock = scene.Id == 3 && DockFrac.Z > 0 ? DockRect(t.Spec.Canvas) : Vector4.Zero,
-            Picture = scene.Imported ? PictureLayout.Rect(t.Spec.Canvas, new Vector2(t.Width, t.Height)) : Vector4.Zero,
+            // Top Gun uses one full-frame photograph (16:9), unlike Afterburner which uses a two-square layout.
+            // Keep the entire Top Gun image inside the canvas instead of applying the Afterburner crop.
+            Picture = scene.Id == 6
+                ? new Vector4(0, 0, t.Spec.Canvas.X, t.Spec.Canvas.Y)
+                : scene.Imported ? PictureLayout.Rect(t.Spec.Canvas, new Vector2(t.Width, t.Height)) : Vector4.Zero,
         };
         Ctx.UpdateSubresource(in p, _cb);
 
