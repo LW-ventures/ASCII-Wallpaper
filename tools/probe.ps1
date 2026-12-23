@@ -94,6 +94,11 @@ Run 'Uhr aus der Motiv-Datei' 0 (@('--snapshot', "$Out\uhr.png", '--uhr', '2026-
 Run 'Uhr schwarz, Englisch, am Rand' 0 (@('--snapshot', "$Out\uhr-schwarz.png", '--uhr', '2026-12-23T20:08', '--uhr-werte', (Uhr 'a.json' @{ Black = $true; English = $true; X = 100; Y = 100; DaySize = 14; TimeSize = 28; DaySpacing = 2 })) + $gross)
 Run 'Uhr zu breit wird verkleinert' 0 (@('--snapshot', "$Out\uhr-breit.png", '--uhr', '2026-12-24T23:59', '--uhr-werte', (Uhr 'b.json' @{ DaySize = 60; TimeSize = 60; DaySpacing = 20 })) + $gross)
 Run 'Uhr auf dem rechten von zwei Bildschirmen' 0 @('--snapshot', "$Out\uhr-rechts.png", '--uhr', '2026-12-23T14:32', '--motiv', $eigen, '--size', '1920x1080', '--canvas', '3840x1080', '--offset', '1920,0', '--cell', '8', '--time', '2.2')
+$clips = Join-Path (Split-Path $PSScriptRoot) 'assets'
+foreach ($m in @(0, 'brandung'), @(4, 'miami-vice'), @(6, 'top-gun')) {
+    Run "Uhr bei $($m[1])" 0 '--snapshot', "$Out\uhr-$($m[1]).png", '--scene', "$($m[0])", '--video', "$clips\$($m[1]).mp4", '--size', '1920x1080', '--cell', '6', '--time', '4', '--uhr', '2026-12-23T14:32'
+}
+Run 'Uhr bei Afterburner' 0 '--snapshot', "$Out\uhr-afterburner.png", '--motiv', $motiv, '--size', '1920x1080', '--cell', '6', '--time', '2.2', '--uhr', '2026-12-23T14:32'
 Copy-Item "$env:WINDIR\Fonts\georgiab.ttf" (Join-Path $tmp 'probe.ttf')
 Run 'Schrift importieren' 0 '--import-font', (Join-Path $tmp 'probe.ttf')
 Run 'Uhr mit importierter Schrift' 0 (@('--snapshot', "$Out\uhr-schrift.png", '--uhr', '2026-12-23T14:32', '--uhr-werte', (Uhr 'c.json' @{ DayFont = 'datei:probe.ttf'; TimeFont = 'datei:probe.ttf'; DaySize = 12; TimeSize = 20; Opacity = 70 })) + $gross)

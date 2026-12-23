@@ -13,9 +13,9 @@
     <RootNamespace>AsciiWallpaper</RootNamespace>
     <Product>ASCII-Hintergrund</Product>
     <AssemblyTitle>ASCII-Hintergrund</AssemblyTitle>
-    <!-- Gilt nur für Test-Builds, Releases nehmen die Version aus dem Tag. Muss höher sein als die letzte Release
-         (sonst ersetzt das Auto-Update den Test-Build) und niedriger als die nächste. -->
-    <Version>1.5.9</Version>
+    <!-- Gilt nur für Test-Builds, Releases nehmen die Version aus dem Tag. Hier steht die letzte Release: So ersetzt
+         das Auto-Update den Test-Build nicht sofort, die nächste Release bekommt er aber. -->
+    <Version>1.6.0</Version>
     <SatelliteResourceLanguages>de</SatelliteResourceLanguages>
     <NoWarn>$(NoWarn);WFO5001;WFO5002;CA1416</NoWarn>
   </PropertyGroup>

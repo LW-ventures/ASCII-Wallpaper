@@ -20,7 +20,7 @@ Mit `"uhr":{…}` in `motiv.json` bekommt ein Motiv eine Uhr. Alles darin ist fr
 Der Code in `szene.hlsl` läuft nur auf der Grafikkarte und kommt nicht an Dateien oder Netz, könnte sie aber ausbremsen. Deshalb nur Motive aus vertrauenswürdiger Quelle importieren.
 
 ## Uhr
-Motive mit Uhr zeigen Wochentag und Uhrzeit, gebaut aus denselben Zeichen wie das Bild. Unter Einstellungen > **Uhr** schaltet man beides einzeln ein, zieht die Uhr in der Vorschau an ihren Platz und wählt Größe, Abstand, Schrift, Farbe (Weiß oder Schwarz) und Deckkraft für Wochentag und Uhrzeit getrennt. Auf Wunsch stehen beide auch an verschiedenen Stellen. Solange die Uhr an ist, geht die Zeichengröße nur bis 13 px.
+Brandung, Miami Vice, Top Gun, Afterburner und importierte Motive mit eigener Vorgabe können Wochentag und Uhrzeit anzeigen, gebaut aus denselben Zeichen wie das Bild. Jedes Motiv merkt sich seine eigene Uhr, bei den mitgelieferten ist sie anfangs aus. Unter Einstellungen > **Uhr** schaltet man beides einzeln ein, zieht die Uhr in der Vorschau an ihren Platz und wählt Größe, Abstand, Schrift, Farbe (Weiß oder Schwarz) und Deckkraft für Wochentag und Uhrzeit getrennt. Auf Wunsch stehen beide auch an verschiedenen Stellen. Solange die Uhr an ist, geht die Zeichengröße nur bis 13 px.
 
 Mitgeliefert sind eine eigene Lämpchen-Schrift und drei freie Schriften: [Michroma](https://github.com/googlefonts/Michroma-font), [Bebas Neue](https://github.com/dharmatype/Bebas-Neue) und Limelight (Sorkin Type). Sie stehen unter der SIL Open Font License 1.1, die Lizenztexte liegen in `assets/schriften`.
 

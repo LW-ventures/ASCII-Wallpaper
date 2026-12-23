@@ -37,24 +37,27 @@ internal sealed record SceneInfo(int Id, string Name, string[] Ramps, bool Video
 
 internal static class Scenes
 {
-    /// <summary>Motive, die fertig in der App stecken.</summary>
+    // Startplatz der Uhr je Motiv; sie ist erst einmal aus, damit nach einem Update niemand ungefragt eine Uhr im Bild hat
+    static ClockSettings ClockAt(double x, double y) => new() { On = false, X = x, Y = y };
+
+    /// <summary>Motive, die fertig in der App stecken. Der Koi-Teich hat keine Uhr, weil sie dort mit der Kamera mitwandern würde.</summary>
     public static readonly SceneInfo[] BuiltIn =
     {
         //                       Wasser, Schaum,        Sand, Funkeln     – aus dem Strandvideo
-        new(0, "Brandung",   new[] { "-=~+",  ".:~+*ox%#08@",  ".:,'", "*+o'" }, Video: true),
+        new(0, "Brandung",   new[] { "-=~+",  ".:~+*ox%#08@",  ".:,'", "*+o'" }, Video: true, Clock: ClockAt(88, 12)),
         //                       Wasser,        Fische/Blätter, Funkeln – komplett berechnet, ohne Video
         new(3, "Koi-Teich",  new[] { "-=+*", ".oO0@", "+*#%", "*", "-=|#O" }),
         // Miami Vice: Himmel/Wasser, Skyline, Silhouetten und Lichtreflexe
-        new(4, "Miami Vice", new[] { "-=~+", ".:~+*ox%#08@", ".:,'", "*+o'" }, Video: true),
+        new(4, "Miami Vice", new[] { "-=~+", ".:~+*ox%#08@", ".:,'", "*+o'" }, Video: true, Clock: ClockAt(65, 13)),
         // Top Gun: F-14 auf dem Flugzeugträger bei Sonnenuntergang (WanGP-Video)
-        new(6, "Top Gun", new[] { ".:~+ox", ".:~+*ox%#08@", ".+*o" }, Video: true),
+        new(6, "Top Gun", new[] { ".:~+ox", ".:~+*ox%#08@", ".+*o" }, Video: true, Clock: ClockAt(84, 12)),
     };
 
     /// <summary>Motive, für die die App nur die Bewegung mitbringt; die Bilder kommen per Import dazu.</summary>
     public static readonly SceneInfo[] Importable =
     {
         // Afterburner: Himmel (ohne *, das sitzt in Consolas zu hoch und macht ihn körnig), Straße/Auto/Jet, Sterne
-        new(5, "Afterburner", new[] { ".:~+ox", ".:~+*ox%#08@", ".+*o" }, Imported: true),
+        new(5, "Afterburner", new[] { ".:~+ox", ".:~+*ox%#08@", ".+*o" }, Imported: true, Clock: ClockAt(88, 12)),
     };
 
     /// <summary>Alle Motive, die auf diesem PC laufen können.</summary>
