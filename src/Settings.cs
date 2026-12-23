@@ -48,7 +48,7 @@ internal static class Scenes
         //                       Wasser,        Fische/Blätter, Funkeln – komplett berechnet, ohne Video
         new(3, "Koi-Teich",  new[] { "-=+*", ".oO0@", "+*#%", "*", "-=|#O" }),
         // Miami Vice: Himmel/Wasser, Skyline, Silhouetten und Lichtreflexe
-        new(4, "Miami Vice", new[] { "-=~+", ".:~+*ox%#08@", ".:,'", "*+o'" }, Video: true, Clock: ClockAt(65, 13)),
+        new(4, "Miami Vice", new[] { "-=~+", ".:~+*ox%#08@", ".:,'", "*+o'" }, Video: true, Clock: ClockAt(90, 10)),
         // Top Gun: F-14 auf dem Flugzeugträger bei Sonnenuntergang (WanGP-Video)
         new(6, "Top Gun", new[] { ".:~+ox", ".:~+*ox%#08@", ".+*o" }, Video: true, Clock: ClockAt(84, 12)),
     };
