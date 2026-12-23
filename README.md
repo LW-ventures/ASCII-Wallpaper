@@ -15,7 +15,16 @@ Eine Motiv-Datei ist ein ZIP mit `motiv.json`, `grund.png`, `teile.png` und `vor
 - **Format 1** – nur Bilder, die Bewegung bringt die App mit (Afterburner): `{"format":1,"szene":5}`
 - **Format 2** – mit eigener Bewegung in `szene.hlsl`: `{"format":2,"szene":900,"name":"…","zeichen":[".:~+ox"]}`. Die Nummer (100 bis 9999) gehört fest zum Motiv. `szene.hlsl` enthält die Funktion `Scene` und darf die Werkzeuge aus `src/Shaders/scenes.hlsl` benutzen; ein kleines Beispiel steht in `tools/probe.ps1`. Neue Motive dieser Art brauchen keine neue App-Version.
 
+Mit `"uhr":{…}` in `motiv.json` bekommt ein Motiv eine Uhr. Alles darin ist freiwillig: `"an":true,"x":88,"y":12,"tag":7,"zeit":14,"schwarz":false,"deckkraft":90,"sprache":"de"` (Lage der Mitte in % des Bildschirms, Höhen in Zeichen), für den Wochentag allein dazu `"getrennt":true,"tagX":90,"tagY":5,"tagSchwarz":true,"tagDeckkraft":50`. Das ist nur die Vorgabe, im Einstellungsfenster lässt sich alles ändern.
+
 Der Code in `szene.hlsl` läuft nur auf der Grafikkarte und kommt nicht an Dateien oder Netz, könnte sie aber ausbremsen. Deshalb nur Motive aus vertrauenswürdiger Quelle importieren.
+
+## Uhr
+Motive mit Uhr zeigen Wochentag und Uhrzeit, gebaut aus denselben Zeichen wie das Bild. Unter Einstellungen > **Uhr** schaltet man beides einzeln ein, zieht die Uhr in der Vorschau an ihren Platz und wählt Größe, Abstand, Schrift, Farbe (Weiß oder Schwarz) und Deckkraft für Wochentag und Uhrzeit getrennt. Auf Wunsch stehen beide auch an verschiedenen Stellen. Solange die Uhr an ist, geht die Zeichengröße nur bis 13 px.
+
+Mitgeliefert sind eine eigene Lämpchen-Schrift und drei freie Schriften: [Michroma](https://github.com/googlefonts/Michroma-font), [Bebas Neue](https://github.com/dharmatype/Bebas-Neue) und Limelight (Sorkin Type). Sie stehen unter der SIL Open Font License 1.1, die Lizenztexte liegen in `assets/schriften`.
+
+Eigene Schriften (.ttf, .otf) kommen über **Importieren …** dazu. Sie werden nach `%LOCALAPPDATA%\AsciiWallpaper\Schriften` kopiert, bleiben auf diesem PC und werden nicht in Windows installiert. Fehlen einer Schrift Buchstaben oder Ziffern, steht sie nur für die passende Zeile zur Auswahl.
 
 ## Einstellungen
 Über das Tray-Symbol: Motiv (oder zufällig bei jedem Start), mehrere Bildschirme mit Rahmenabstand, Zeichengröße, Tempo, Schwenken, Steg-Lage und -Größe, Helligkeit, Bildrate, Autostart, Updates.

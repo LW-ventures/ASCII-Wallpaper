@@ -29,6 +29,8 @@ cbuffer Params : register(b0)
     float3 Pad;
     float4 Dock;         // Steg (nur Koi-Teich)
     float4 Picture;      // Motiv aus Bildern: Lage des Grundbilds (links, oben, rechts, unten in Pixeln der Gesamtfläche)
+    float4 UhrBox;       // Uhr: erste Zelle x, y, Breite, Höhe im Zeichenraster (Breite 0 = keine Uhr auf diesem Bildschirm)
+    float4 UhrLook;      // Uhr: Deckkraft, 1 = schwarz statt weiß für die Uhrzeit (xy) und den Wochentag (zw)
 };
 
 Texture2D<float>  Atlas : register(t0);
@@ -920,6 +922,23 @@ Texture2D BaseTex  : register(t3);   // grund.png
 #define CAM_PX Pad.xy   // Kamera-Verschiebung kommt von der App
 
 #ifdef HAS_SCENE
+// Uhr: je Zeichenzelle steht in UhrTex, wie viel davon Schrift ist (x) und ob sie zum Wochentag gehört (y). Die Buchstaben bestehen so aus denselben Zeichen
+// wie das Bild; ringsum bleibt das Motiv unverändert. UHR_RAMP = Zeichensatz der Uhr, dünn nach dicht.
+Texture2D<float2> UhrTex : register(t4);
+
+void UhrZelle(float2 cell, inout float3 col, inout float glyph)
+{
+    float2 q = cell - UhrBox.xy;
+    if (UhrBox.z < 1.0 || any(q < 0.0) || any(q >= UhrBox.zw)) return;
+    float2 t = UhrTex.Load(int3(int2(q), 0));
+    float m = t.x;
+    if (m < 0.2) return;
+    float2 look = t.y > 0.5 ? UhrLook.zw : UhrLook.xy;
+    if (look.y > 0.5) { col *= 1.0 - look.x * m; return; }       // schwarz: Motiv an dieser Stelle abdunkeln
+    glyph = pick(UHR_RAMP, 0.35 + 0.65 * m);
+    col = lerp(col, float3(0.95, 0.95, 0.95), look.x * saturate(0.25 + m));
+}
+
 float4 PSScene(float4 pos : SV_Position) : SV_Target
 {
     float2 cell = FirstCell + floor(pos.xy);
@@ -927,6 +946,7 @@ float4 PSScene(float4 pos : SV_Position) : SV_Target
     float3 col;
     float glyph;
     Scene(p, cell, col, glyph);
+    UhrZelle(cell, col, glyph);
     return float4(max(col, 0.0), glyph);
 }
 #endif

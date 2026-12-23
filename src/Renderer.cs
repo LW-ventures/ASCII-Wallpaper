@@ -19,6 +19,11 @@ internal sealed class Renderer : IDisposable
     volatile float _pan = 0.5f;
     System.Numerics.Vector4 _dock;
     volatile bool _globalPause;
+    volatile ClockState? _clock;
+    Action<Bitmap?>? _shot;                      // nächstes Bild des Uhr-Bildschirms (ohne Uhr) für die Einstellungen
+
+    /// <summary>Uhr des laufenden Motivs. Device = gewählter Bildschirm, null = automatisch.</summary>
+    sealed record ClockState(ClockSettings Settings, string? Device);
 
     // nur im Render-Thread
     Gpu? _gpu;
@@ -32,6 +37,9 @@ internal sealed class Renderer : IDisposable
     double _videoTime, _clipLength = 1;
     (int Scene, int Version) _motif = (-1, 0);   // welche importierten Bilder gerade auf der Grafikkarte liegen
     long _motifRetryAt;
+    (ClockSettings? Settings, string Day, string Time, int Cw, int Ch, Rectangle Screen, System.Numerics.Vector2 Offset) _maskKey;
+    ClockLayout? _layout;
+    (ClockState? Clock, string Text, int Scene) _shown;     // Stand der Uhr, der zuletzt gezeichnet wurde
 
     public Renderer(SynchronizationContext ui)
     {
@@ -43,8 +51,14 @@ internal sealed class Renderer : IDisposable
     public void Apply(AppSettings s)
     {
         _scene = s.Scene;
-        _cellW = s.CellWidth;
-        _cellH = s.CellHeight;
+        var scene = Scenes.Get(s.Scene);
+        int cell = s.EffectiveCell(scene);
+        _cellW = AppSettings.CellWidthFor(cell);
+        _cellH = cell;
+        // Kopie, weil das Einstellungsfenster weiter an seiner Fassung ändert
+        _clock = s.ClockFor(scene) is { On: true } c && (c.Day || c.Time)
+            ? new ClockState(c with { }, c.Screen == "" ? null : MonitorInfo.All(s).FirstOrDefault(m => m.Key == c.Screen)?.Device)
+            : null;
         _fps = s.Fps;
         _speed = s.SpeedPercent / 100f;
         _pan = s.PanPercent / 100f;
@@ -54,6 +68,9 @@ internal sealed class Renderer : IDisposable
     }
 
     public bool GlobalPause { get => _globalPause; set => _globalPause = value; }
+
+    /// <summary>Den Bildschirm mit der Uhr fotografieren, aber ohne Uhr. <paramref name="done"/> läuft im Render-Thread.</summary>
+    public void RequestShot(Action<Bitmap?> done) => Interlocked.Exchange(ref _shot, done)?.Invoke(null);
 
     public void SetPausedDevices(HashSet<string> devices)
     {
@@ -90,8 +107,18 @@ internal sealed class Renderer : IDisposable
                 TakePending();
                 if (_gpu == null) CreateGpu();
 
-                if (!_globalPause && _targets.Count > 0)
+                var uhr = _clock;
+                string clockText = uhr == null ? "" : ClockLine(uhr.Settings);
+                (ClockState? Clock, string Text, int Scene) show = (uhr, clockText, _scene);
+                bool shot = Volatile.Read(ref _shot) != null;
+                // Pausiert steht das Bild still, die Uhr muss trotzdem stimmen: neu zeichnen, wenn sich an ihr etwas ändert
+                bool still = _globalPause;
+                bool redraw = still && (shot || (uhr ?? _shown.Clock) != null && show != _shown);
+                bool clockOnly = redraw && _shown.Scene == show.Scene;     // sonst müssen alle Bildschirme das neue Motiv zeigen
+
+                if ((!still || redraw) && _targets.Count > 0)
                 {
+                    if (still) dt = 0;
                     HashSet<string> paused;
                     lock (_gate) paused = _pausedDevices;
 
@@ -104,15 +131,20 @@ internal sealed class Renderer : IDisposable
                     if (!UpdateMotif(scene)) scene = Scenes.All[0];
                     int cw = _cellW, ch = _cellH;
                     UpdateVideo(scene, dt * _speed);
+                    var clockTarget = ClockTarget(uhr);
+                    if (shot) TakeShot(clockTarget, scene, cw, ch);
+                    bool Skip(Target t) => paused.Contains(t.Spec.Device) || clockOnly && t != clockTarget;
                     foreach (var t in _targets)
                     {
-                        if (paused.Contains(t.Spec.Device)) continue;
-                        _gpu!.Render(t, scene, cw, ch, (float)_time, _brightness, _glow);
+                        if (Skip(t)) continue;
+                        var (box, look) = t == clockTarget && uhr != null && scene.Id == show.Scene ? PlaceClock(uhr.Settings, t, cw, ch) : default;
+                        _gpu!.Render(t, scene, cw, ch, (float)_time, _brightness, _glow, box, look);
+                        if (t == clockTarget) _shown = show;
                         drew = true;
                     }
                     foreach (var t in _targets)
                     {
-                        if (paused.Contains(t.Spec.Device)) continue;
+                        if (Skip(t)) continue;
                         t.Swap?.Present(0, Vortice.DXGI.PresentFlags.None).CheckError();
                     }
                 }
@@ -137,6 +169,46 @@ internal sealed class Renderer : IDisposable
 
         DestroyGpu();
         Native.timeEndPeriod(1);
+    }
+
+    // ------------------------------------------------------------ Uhr
+
+    static string ClockLine(ClockSettings c)
+    {
+        var (day, time) = ClockFace.Text(c, DateTime.Now);
+        return day + " " + time;
+    }
+
+    Target ClockTarget(ClockState? clock) =>
+        _targets.FirstOrDefault(t => clock?.Device != null && t.Spec.Device == clock.Device)
+        ?? _targets[ClockFace.AutoScreen(_targets.Select(t => t.Spec.Screen).ToList())];
+
+    (System.Numerics.Vector4 Box, System.Numerics.Vector4 Look) PlaceClock(ClockSettings c, Target t, int cellW, int cellH)
+    {
+        var (cw, ch) = Gpu.CellOn(t.Spec, cellW, cellH);
+        var (day, time) = ClockFace.Text(c, DateTime.Now);
+        var key = (c, day, time, cw, ch, new Rectangle(0, 0, t.Width, t.Height), t.Spec.Offset);
+        if (_maskKey != key)
+        {
+            _maskKey = key;
+            try { _layout = ClockFace.Compose(c, day, time, t.Spec.Offset, t.Width, t.Height, cw, ch); }
+            catch (Exception ex) { Log.Error("Uhr", ex); _layout = null; }     // lieber keine Uhr als kein Hintergrund
+        }
+        _gpu!.SetClock(_layout);
+        return (_layout?.ShaderBox ?? default, c.ShaderLook);
+    }
+
+    void TakeShot(Target t, SceneInfo scene, int cw, int ch)
+    {
+        var done = Interlocked.Exchange(ref _shot, null);
+        if (done == null) return;
+        Bitmap? bmp = null;
+        try
+        {
+            _gpu!.Render(t, scene, cw, ch, (float)_time, _brightness, _glow);
+            bmp = _gpu.ReadBack(t);
+        }
+        finally { done(bmp); }
     }
 
     /// <summary>Bilder eines importierten Motivs laden oder wieder freigeben. false = Motiv kann nicht gezeigt werden.</summary>

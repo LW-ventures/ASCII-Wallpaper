@@ -19,6 +19,7 @@ internal sealed class MotifException(string message, Exception? inner = null) : 
 ///  Format 1: {"format":1,"szene":5} – die Bewegung bringt die App mit (scenes.hlsl), die Datei nur die Bilder.
 ///  Format 2: {"format":2,"szene":101,"name":"…","zeichen":[".:~+ox", …]} – dazu szene.hlsl mit der Bewegung
 ///            (Funktion Scene, siehe scenes.hlsl). So braucht ein neues Motiv keine neue App-Version.
+///            Mit "uhr":{…} bekommt das Motiv eine Uhr, siehe ClockSettings.FromMotif.
 ///            Die Nummer (100 bis 9999) gehört fest zum Motiv: gleiche Nummer = ersetzt das alte.
 /// Der Code in szene.hlsl läuft nur auf der Grafikkarte: Er rechnet Farben aus und kommt nicht an Dateien oder Netz.
 /// </summary>
@@ -131,7 +132,8 @@ internal static class Motif
         if (id is < FirstOwn or > LastOwn || name.Length is 0 or > 60 || name.Any(char.IsControl) || code.Length > MaxCode
             || ramps.Length is 0 or > 8 || ramps.Any(r => r.Length is 0 or > 40 || r.Any(c => c is <= ' ' or > '~')))
             throw new FormatException("motiv.json: Angaben außerhalb des Erlaubten");
-        return new SceneInfo(id, name, ramps, Imported: true, Code: System.Text.Encoding.UTF8.GetString(code).TrimStart('\uFEFF'));
+        return new SceneInfo(id, name, ramps, Imported: true, Code: System.Text.Encoding.UTF8.GetString(code).TrimStart('\uFEFF'),
+            Clock: info.TryGetProperty("uhr", out var clock) ? ClockSettings.FromMotif(clock) : null);
     }
 
     static (SceneInfo Scene, MotifImages Images) Read(byte[] data)

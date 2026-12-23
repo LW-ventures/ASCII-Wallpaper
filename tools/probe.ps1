@@ -43,7 +43,7 @@ $motiv = Join-Path $Out 'platzhalter.motiv'
 Packen $motiv $alle
 
 # Motiv mit eigener Bewegung (Format 2): Streifen, Grundbild und ein wanderndes Teil
-'{"format":2,"szene":900,"name":"Probe <b>& eigene</b>","zeichen":[".:~+ox",".:~+*ox%#08@"]}' | Set-Content (Join-Path $tmp 'motiv.json') -Encoding utf8NoBOM
+'{"format":2,"szene":900,"name":"Probe <b>& eigene</b>","zeichen":[".:~+ox",".:~+*ox%#08@"],"uhr":{"x":70,"y":20,"tag":7,"zeit":14}}' | Set-Content (Join-Path $tmp 'motiv.json') -Encoding utf8NoBOM
 @'
 void Scene(float2 p, float2 cell, out float3 col, out float glyph)
 {
@@ -86,8 +86,27 @@ Run 'kaputte Datei wird abgelehnt' 1 '--import-motif', (Join-Path $tmp 'kaputt.m
 Run 'fehlerhafte Bewegung wird abgelehnt' 1 '--import-motif', (Join-Path $tmp 'fehler.motiv')
 Run 'neueres Format wird abgelehnt' 1 '--import-motif', (Join-Path $tmp 'zukunft.motiv')
 Run 'eigene Bewegung aus der Datei' 0 '--snapshot', "$Out\eigen.png", '--motiv', $eigen, '--size', '1920x1080', '--cell', '8', '--time', '2.2'
+
+# Uhr: Lage und Größe aus der Motiv-Datei, eigene Werte und Schriften über eine JSON-Datei
+$gross = '--motiv', $eigen, '--size', '1920x1080', '--cell', '8', '--time', '2.2'
+function Uhr($datei, $werte) { $werte | ConvertTo-Json | Set-Content (Join-Path $tmp $datei) -Encoding utf8NoBOM; Join-Path $tmp $datei }
+Run 'Uhr aus der Motiv-Datei' 0 (@('--snapshot', "$Out\uhr.png", '--uhr', '2026-12-23T14:32') + $gross)
+Run 'Uhr schwarz, Englisch, am Rand' 0 (@('--snapshot', "$Out\uhr-schwarz.png", '--uhr', '2026-12-23T20:08', '--uhr-werte', (Uhr 'a.json' @{ Black = $true; English = $true; X = 100; Y = 100; DaySize = 14; TimeSize = 28; DaySpacing = 2 })) + $gross)
+Run 'Uhr zu breit wird verkleinert' 0 (@('--snapshot', "$Out\uhr-breit.png", '--uhr', '2026-12-24T23:59', '--uhr-werte', (Uhr 'b.json' @{ DaySize = 60; TimeSize = 60; DaySpacing = 20 })) + $gross)
+Run 'Uhr auf dem rechten von zwei Bildschirmen' 0 @('--snapshot', "$Out\uhr-rechts.png", '--uhr', '2026-12-23T14:32', '--motiv', $eigen, '--size', '1920x1080', '--canvas', '3840x1080', '--offset', '1920,0', '--cell', '8', '--time', '2.2')
+Copy-Item "$env:WINDIR\Fonts\georgiab.ttf" (Join-Path $tmp 'probe.ttf')
+Run 'Schrift importieren' 0 '--import-font', (Join-Path $tmp 'probe.ttf')
+Run 'Uhr mit importierter Schrift' 0 (@('--snapshot', "$Out\uhr-schrift.png", '--uhr', '2026-12-23T14:32', '--uhr-werte', (Uhr 'c.json' @{ DayFont = 'datei:probe.ttf'; TimeFont = 'datei:probe.ttf'; DaySize = 12; TimeSize = 20; Opacity = 70 })) + $gross)
+Set-Content (Join-Path $tmp 'kaputt.ttf') 'das ist keine Schrift'
+Run 'kaputte Schrift wird abgelehnt' 1 '--import-font', (Join-Path $tmp 'kaputt.ttf')
+Remove-Item (Join-Path $env:LOCALAPPDATA 'AsciiWallpaper\Schriften\probe.ttf') -ErrorAction SilentlyContinue
+Run 'Uhr mit fehlender Schrift' 0 (@('--snapshot', "$Out\uhr-ohne-schrift.png", '--uhr', '2026-12-23T14:32', '--uhr-werte', (Join-Path $tmp 'c.json')) + $gross)
 Run 'Import eigene Bewegung' 0 '--import-motif', $eigen
 Run 'eigene Bewegung nach dem Import' 0 '--snapshot', "$Out\eigen-importiert.png", '--scene', '900', '--size', '1920x1080', '--cell', '8', '--time', '2.2'
+Run 'laufende Uhr, auch bei Pause' 0 '--uhr-lauf', $Out, '900'
+if (Test-Path "$Out\uhr-lauf.txt") { Get-Content "$Out\uhr-lauf.txt" }
+Run 'Fenster: Uhr' 0 '--settings-shot-web', "$Out\fenster-uhr.png", 'terminal', 'uhr', '900'
+Run 'Fenster: Uhr (Windows-Look)' 0 '--settings-shot-web', "$Out\fenster-uhr-windows.png", 'windows', 'uhr', '900'
 Run 'Import' 0 '--import-motif', $motiv
 Run 'Afterburner nach dem Import' 0 '--snapshot', "$Out\importiert.png", '--scene', '5', '--size', '1920x1080', '--cell', '8', '--time', '2.2'
 Run 'Fenster mit Motiv' 0 '--settings-shot-web', "$Out\fenster-terminal.png"

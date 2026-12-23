@@ -8,10 +8,14 @@ internal enum MonitorMode { Span = 0, PerMonitor = 1, PrimaryOnly = 2 }
 /// <summary>Ein Motiv mit seinen Zeichensätzen (je von dünn nach dicht).</summary>
 /// <param name="Imported">Die Bilder stecken nicht in der App, sondern in einer importierten .motiv-Datei.</param>
 /// <param name="Code">Auch die Bewegung (HLSL mit einer Funktion Scene) kommt aus der .motiv-Datei; null = steht in scenes.hlsl.</param>
-internal sealed record SceneInfo(int Id, string Name, string[] Ramps, bool Video = false, bool Imported = false, string? Code = null)
+/// <param name="Clock">Vorgabe für die Uhr; null = dieses Motiv hat (noch) keine.</param>
+internal sealed record SceneInfo(int Id, string Name, string[] Ramps, bool Video = false, bool Imported = false, string? Code = null, ClockSettings? Clock = null)
 {
     /// <summary>Alle Zeichen hintereinander; Stelle 0 ist immer das Leerzeichen.</summary>
-    public string Atlas => " " + string.Concat(Ramps);
+    public string Atlas => " " + string.Concat(Ramps) + ClockRamp;
+
+    /// <summary>Zeichen, aus denen die Uhr besteht (dünn nach dicht).</summary>
+    const string ClockRamp = ".:~+*ox%#08@";
 
     /// <summary>#defines, damit der Shader weiß, wo welcher Zeichensatz im Atlas liegt.</summary>
     public string Defines
@@ -25,6 +29,7 @@ internal sealed record SceneInfo(int Id, string Name, string[] Ramps, bool Video
                 sb.Append($"#define RAMP{i} float2({start}.0, {Ramps[i].Length}.0)\n");
                 start += Ramps[i].Length;
             }
+            sb.Append($"#define UHR_RAMP float2({start}.0, {ClockRamp.Length}.0)\n");
             return sb.ToString();
         }
     }
@@ -112,7 +117,16 @@ internal sealed class AppSettings
     public string Look { get; set; } = "terminal";
 
     [System.Text.Json.Serialization.JsonIgnore]
-    public int CellWidth => CellWidthFor(CellHeight);
+    /// <summary>Uhr je Motiv (Schlüssel: Nummer des Motivs), nur wenn etwas an der Vorgabe geändert wurde.</summary>
+    public Dictionary<int, ClockSettings> Clocks { get; set; } = new();
+
+    /// <summary>Uhr eines Motivs mit allen Änderungen; null = das Motiv hat keine.</summary>
+    public ClockSettings? ClockFor(SceneInfo scene) =>
+        scene.Clock == null ? null : Clocks.TryGetValue(scene.Id, out var own) ? own : scene.Clock;
+
+    /// <summary>Zeichengröße, die wirklich gilt: Mit Uhr ist bei <see cref="ClockSettings.MaxCell"/> Schluss.</summary>
+    public int EffectiveCell(SceneInfo scene) =>
+        ClockFor(scene) is { On: true } ? Math.Min(CellHeight, ClockSettings.MaxCell) : CellHeight;
 
     /// <summary>Alles auf die Werte zurück, mit denen die App ausgeliefert wird.</summary>
     public void ResetToDefaults()
@@ -120,7 +134,7 @@ internal sealed class AppSettings
         var d = new AppSettings();
         Scene = d.Scene; RandomScene = d.RandomScene; RandomExclude = d.RandomExclude; PanPercent = d.PanPercent; Dock = d.Dock; DockX = d.DockX; DockY = d.DockY; DockW = d.DockW; DockH = d.DockH; Monitors = d.Monitors; BezelGap = d.BezelGap; RealSize = d.RealSize; MonitorTunes = d.MonitorTunes; CellHeight = d.CellHeight; SpeedPercent = d.SpeedPercent;
         BrightnessPercent = d.BrightnessPercent; GlowPercent = d.GlowPercent; Fps = d.Fps;
-        PauseOnFullscreen = d.PauseOnFullscreen; PauseOnMaximized = d.PauseOnMaximized; AutoUpdate = d.AutoUpdate;
+        PauseOnFullscreen = d.PauseOnFullscreen; PauseOnMaximized = d.PauseOnMaximized; AutoUpdate = d.AutoUpdate; Clocks = d.Clocks;
     }
 
     public static int CellWidthFor(int cellHeight) => Math.Max(4, (int)Math.Round(cellHeight * 0.78));
@@ -156,6 +170,7 @@ internal sealed class AppSettings
                 var s = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath), Json) ?? new AppSettings();
                 s.MonitorTunes ??= new();
                 s.RandomExclude ??= Array.Empty<int>();
+                s.Clocks = (s.Clocks ?? new()).Where(c => c.Value != null).ToDictionary(c => c.Key, c => c.Value.Checked());
                 if (!Scenes.All.Any(x => x.Id == s.Scene)) s.Scene = 0;
                 if (s.RandomScene) { var pool = s.RandomPool(); s.Scene = pool[Random.Shared.Next(pool.Length)].Id; }   // jedes Mal ein anderes Motiv aus der Auswahl
                 return s;

@@ -19,8 +19,10 @@ internal static class Program
         if (args.Length > 3 && args[0] == "--atlas") return AtlasSheet(args[1], int.Parse(args[2]), args[3..]);
         if (args.Length > 1 && args[0] == "--settings-shot") return SettingsShot(args[1]);
         if (args.Length > 1 && args[0] == "--import-motif") return ImportMotif(args[1]);
+        if (args.Length > 1 && args[0] == "--import-font") return ImportFont(args[1]);
+        if (args.Length > 2 && args[0] == "--uhr-lauf") return ClockRun(args[1], int.Parse(args[2]));
         if (args.Length > 1 && args[0] == "--mem-test") return MemTest(args[1]);
-        if (args.Length > 1 && args[0] == "--settings-shot-web") return SettingsShotWeb(args[1], args.Length > 2 ? args[2] : "terminal", args.Length > 3 ? args[3] : null);
+        if (args.Length > 1 && args[0] == "--settings-shot-web") return SettingsShotWeb(args[1], args.Length > 2 ? args[2] : "terminal", args.Length > 3 ? args[3] : null, args.Length > 4 ? int.Parse(args[4]) : 0);
 
         if (args.Length > 0 && args[0] == "--update-test")
         {
@@ -74,6 +76,13 @@ internal static class Program
         catch (MotifException ex) { Log.Error("Motiv importieren", ex); return 1; }
     }
 
+    /// <summary>Schrift ohne Fenster importieren (für Tests); 1 = abgelehnt, Grund steht im Log.</summary>
+    static int ImportFont(string path)
+    {
+        try { ClockFonts.Import(path); return 0; }
+        catch (ClockFontException ex) { Log.Error("Schrift importieren", ex); return 1; }
+    }
+
     /// <summary>Zeichnet das Einstellungsfenster in eine PNG-Datei (zum Prüfen des Aussehens, ändert nichts).</summary>
     static int SettingsShot(string path)
     {
@@ -93,14 +102,14 @@ internal static class Program
         return 0;
     }
 
-    /// <summary>Wie --settings-shot, aber für das neue Fenster: --settings-shot-web out.png [terminal|windows] [bereich]</summary>
-    static int SettingsShotWeb(string path, string look, string? section)
+    /// <summary>Wie --settings-shot, aber für das neue Fenster: --settings-shot-web out.png [terminal|windows] [bereich] [motiv]</summary>
+    static int SettingsShotWeb(string path, string look, string? section, int scene)
     {
         ApplicationConfiguration.Initialize();
         Application.SetColorMode(SystemColorMode.Dark);
         using var icon = new Icon(SystemIcons.Application, 32, 32);
-        var s = new AppSettings { Look = look, BezelGap = 85 };
-        using var form = new WebSettingsForm(s, icon, () => { }, () => { }, () => { }, _ => { }, (_, _) => { }, "aktuell, geprüft 12:00", true);
+        var s = new AppSettings { Look = look, BezelGap = 85, Scene = scene };
+        using var form = new WebSettingsForm(s, icon, () => { }, () => { }, () => { }, _ => { }, (_, _) => { }, done => done(null), "aktuell, geprüft 12:00", true);
         form.StartPosition = FormStartPosition.Manual;
         form.Location = new Point(40, 40);
         form.ShowInTaskbar = false;
@@ -117,6 +126,120 @@ internal static class Program
         };
         Application.Run(form);
         return code;
+    }
+
+    /// <summary>
+    /// Lässt die echte Zeichenschleife in einem Fenster laufen und prüft die Uhr, auch bei angehaltenem Bild:
+    /// --uhr-lauf ordner motiv. Schreibt die Bilder in den Ordner; 1 = etwas stimmt nicht, Näheres in uhr-lauf.txt.
+    /// </summary>
+    static int ClockRun(string dir, int scene)
+    {
+        ApplicationConfiguration.Initialize();
+        var report = new System.Text.StringBuilder();
+        bool good = true;
+        using var form = new Form { FormBorderStyle = FormBorderStyle.None, StartPosition = FormStartPosition.Manual, Location = new Point(0, 0), Size = new Size(960, 600), TopMost = true, ShowInTaskbar = false };
+        form.Shown += async (_, _) =>
+        {
+            void Check(string what, bool ok) { report.AppendLine((ok ? "ok      " : "FEHLER  ") + what); good &= ok; }
+            Bitmap Grab(string name)
+            {
+                var bmp = new Bitmap(form.Width, form.Height);
+                using (var g = Graphics.FromImage(bmp)) g.CopyFromScreen(form.Location, Point.Empty, form.Size);
+                bmp.Save(Path.Combine(dir, name));
+                return bmp;
+            }
+            // Bildpunkte, die sich deutlich unterscheiden
+            static int Diff(Bitmap a, Bitmap b)
+            {
+                int n = 0;
+                for (int y = 0; y < a.Height; y += 2)
+                    for (int x = 0; x < a.Width; x += 2)
+                        if (Math.Abs(a.GetPixel(x, y).G - b.GetPixel(x, y).G) > 40) n++;
+                return n;
+            }
+            var renderer = new Renderer(SynchronizationContext.Current!);
+            try
+            {
+                var s = new AppSettings { Scene = scene, CellHeight = 30, Fps = 30 };
+                string device = Screen.PrimaryScreen!.DeviceName;
+                Check("Motiv hat eine Uhr", s.ClockFor(Scenes.Get(scene)) != null);
+                Check("Zeichengröße mit Uhr begrenzt", s.EffectiveCell(Scenes.Get(scene)) == ClockSettings.MaxCell);
+                s.CellHeight = 6;
+                var c = new ClockSettings { X = 50, Y = 50, DaySize = 14, TimeSize = 28 };
+                s.Clocks[scene] = c with { On = false };
+                Check("Zeichengröße ohne Uhr frei", (s.CellHeight = 30) == s.EffectiveCell(Scenes.Get(scene)));
+                s.CellHeight = 6;
+                renderer.Apply(s);
+                renderer.SetTargets(new() { new TargetSpec(form.Handle, device, form.Bounds, Vector2.Zero, new Vector2(form.Width, form.Height), 0f) }, () => { });
+                await Task.Delay(4000);
+                renderer.GlobalPause = true;
+                await Task.Delay(700);
+                using var off = Grab("lauf-1-pause-ohne-uhr.png");
+                s.Clocks[scene] = c; renderer.Apply(s);
+                await Task.Delay(1000);
+                using var on = Grab("lauf-2-pause-mit-uhr.png");
+                Check($"Uhr erscheint bei Pause ({Diff(off, on)} Punkte)", Diff(off, on) > 200);
+                s.Clocks[scene] = c with { X = 20, Y = 90, Black = true }; renderer.Apply(s);
+                await Task.Delay(1000);
+                using var moved = Grab("lauf-3-pause-verschoben.png");
+                Check($"Uhr wandert bei Pause ({Diff(on, moved)} Punkte)", Diff(on, moved) > 200);
+                s.Clocks[scene] = c with { Split = true, X = 50, Y = 80, DayX = 85, DayY = 10 }; renderer.Apply(s);
+                await Task.Delay(1000);
+                using var apart = Grab("lauf-3b-pause-getrennt.png");
+                Check($"Wochentag und Uhrzeit getrennt ({Diff(moved, apart)} Punkte)", Diff(moved, apart) > 200);
+                s.Clocks[scene] = s.Clocks[scene] with { DayBlack = true, DayOpacity = 60 }; renderer.Apply(s);
+                await Task.Delay(1000);
+                using var tinted = Grab("lauf-3c-tag-schwarz.png");
+                // der Wochentag steht oben, die Uhrzeit unten
+                int Half(int from, int to)
+                {
+                    int n = 0;
+                    for (int y = from; y < to; y += 2)
+                        for (int x = 0; x < apart.Width; x += 2)
+                            if (Math.Abs(apart.GetPixel(x, y).G - tinted.GetPixel(x, y).G) > 40) n++;
+                    return n;
+                }
+                int upper = Half(0, apart.Height / 2), lower = Half(apart.Height / 2, apart.Height);
+                Check($"Farbe des Wochentags ändert nur den Wochentag ({upper} Punkte oben, {lower} unten)", upper > 200 && lower == 0);
+                var fonts = ClockFonts.All();
+                Check($"vier Schriften dabei ({string.Join(", ", fonts.Select(f => f.Name))})", fonts.Count(f => !f.Imported && f.Letters && f.Digits) == 4);
+                foreach (var f in fonts)
+                {
+                    // jede wählbare Höhe muss anders aussehen und jeder Text ganz auf den Bildschirm passen
+                    ClockLayout At(int size) => ClockFace.Compose(c with { DayFont = f.Id, TimeFont = f.Id, DaySize = size, TimeSize = size }, "DONNERSTAG", "20:08", Vector2.Zero, 1920, 1080, 7, 9);
+                    var (day, time) = (At(5).Day, At(5).Time);
+                    bool steps = true, fits = true;
+                    for (int h = day.Min; h <= day.Max; h += day.Step) { var l = At(h); steps &= l.Day.Mask!.H == h; fits &= l.DayBox.Width <= 1920 / 7; }
+                    for (int h = time.Min; h <= time.Max; h += time.Step) { var l = At(h); steps &= l.Time.Mask!.H == h; fits &= l.TimeBox.Width <= 1920 / 7; }
+                    Check($"{f.Name}: Wochentag {day.Min} bis {day.Max}, Uhrzeit {time.Min} bis {time.Max}, Schritt {day.Step}", steps && fits);
+                }
+                var shot = new TaskCompletionSource<Bitmap?>();
+                renderer.RequestShot(b => shot.TrySetResult(b));
+                bool came = await Task.WhenAny(shot.Task, Task.Delay(5000)) == shot.Task;
+                Check("Vorschaufoto kommt", came && shot.Task.Result != null);
+                if (came && shot.Task.Result is { } photo)
+                {
+                    photo.Save(Path.Combine(dir, "lauf-4-foto.png"));
+                    Check($"Foto ist ohne Uhr ({Diff(off, photo)} Punkte)", Diff(off, photo) < 50);
+                    photo.Dispose();
+                }
+                s.Clocks[scene] = c with { On = false }; renderer.Apply(s);
+                await Task.Delay(1000);
+                using var gone = Grab("lauf-5-pause-aus.png");
+                Check($"Uhr verschwindet bei Pause ({Diff(off, gone)} Punkte)", Diff(off, gone) < 50);
+                s.Clocks[scene] = c; renderer.Apply(s);
+                renderer.GlobalPause = false;
+                await Task.Delay(1500);
+                using var run = Grab("lauf-6-läuft.png");
+                Check($"Uhr läuft mit ({Diff(off, run)} Punkte)", Diff(off, run) > 200);
+            }
+            catch (Exception ex) { Check(ex.ToString(), false); }
+            finally { renderer.Dispose(); }
+            form.Close();
+        };
+        Application.Run(form);
+        File.WriteAllText(Path.Combine(dir, "uhr-lauf.txt"), report.ToString());
+        return good ? 0 : 1;
     }
 
     /// <summary>Misst den eigenen Speicher (privat) nach jedem Schritt: Start, Grafikkarte, Bildfläche 5120x1440, Video.</summary>
@@ -220,6 +343,7 @@ internal static class Program
     /// Rendert Einzelbilder als PNG, ohne den Desktop anzufassen:
     /// --snapshot out.png [--scene 0] [--time 10] [--size 5120x1440] [--cell 12] [--glow 1] [--frames 1] [--step 0.5]
     /// [--motiv datei.motiv (statt --scene)] [--canvas 3840x1080] [--offset 1920,0]   (Ausschnitt einer Fläche über mehrere Bildschirme)
+    /// [--uhr 2026-12-23T14:32] [--uhr-werte datei.json]   (Uhr des Motivs zeigen; die JSON-Datei ersetzt seine Vorgabe, Felder wie ClockSettings)
     /// </summary>
     static int Snapshot(string[] args)
     {
@@ -259,6 +383,17 @@ internal static class Program
             gpu.Bloom = float.Parse(Arg("--bloom", gpu.Bloom.ToString(inv)), inv);
             string[] vel = Arg("--vel", $"{gpu.VideoVel.X.ToString(inv)},{gpu.VideoVel.Y.ToString(inv)}").Split(',');
             gpu.VideoVel = new Vector2(float.Parse(vel[0], inv), float.Parse(vel[1], inv));
+            Vector4 clockBox = default, clockLook = default;
+            string clockAt = Arg("--uhr", ""), clockFile = Arg("--uhr-werte", "");
+            if (clockAt.Length > 0)
+            {
+                var c = clockFile.Length > 0 ? System.Text.Json.JsonSerializer.Deserialize<ClockSettings>(File.ReadAllText(clockFile))!.Checked() : info.Clock ?? new ClockSettings();
+                var (day, clockTime) = ClockFace.Text(c, DateTime.Parse(clockAt, inv));
+                var layout = ClockFace.Compose(c, day, clockTime, spec.Offset, w, h, cw, ch);
+                gpu.SetClock(layout);
+                clockBox = layout.ShaderBox;
+                clockLook = c.ShaderLook;
+            }
             VideoClip? clip = info.Video ? VideoClip.Load(Arg("--video", "") is { Length: > 0 } vp ? vp : VideoAsset.Path) : null;
             for (int f = 0; f < frames; f++)
             {
@@ -266,7 +401,7 @@ internal static class Program
                 if (clip != null) { if (!gpu.HasClip) gpu.UploadClip(clip); gpu.VideoTime = t; }
                 gpu.PanClock = t * 0.5;
                 gpu.DockFrac = new Vector4(0.28f, 0.5f, 0.22f, 0.55f);
-                gpu.Render(target, info, cw, ch, t, 1f, glow);
+                gpu.Render(target, info, cw, ch, t, 1f, glow, clockBox, clockLook);
                 using var bmp = gpu.ReadBack(target);
                 string path = frames == 1 ? outPath
                     : Path.Combine(Path.GetDirectoryName(Path.GetFullPath(outPath))!, $"{Path.GetFileNameWithoutExtension(outPath)}_{f:000}.png");

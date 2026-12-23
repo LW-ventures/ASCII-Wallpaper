@@ -13,7 +13,9 @@
     <RootNamespace>AsciiWallpaper</RootNamespace>
     <Product>ASCII-Hintergrund</Product>
     <AssemblyTitle>ASCII-Hintergrund</AssemblyTitle>
-    <Version>1.4.1</Version>
+    <!-- Gilt nur für Test-Builds, Releases nehmen die Version aus dem Tag. Muss höher sein als die letzte Release
+         (sonst ersetzt das Auto-Update den Test-Build) und niedriger als die nächste. -->
+    <Version>1.5.9</Version>
     <SatelliteResourceLanguages>de</SatelliteResourceLanguages>
     <NoWarn>$(NoWarn);WFO5001;WFO5002;CA1416</NoWarn>
   </PropertyGroup>
@@ -27,6 +29,9 @@
     <EmbeddedResource Include="..\assets\brandung.mp4" LogicalName="brandung.mp4" />
     <EmbeddedResource Include="..\assets\miami-vice.mp4" LogicalName="miami-vice.mp4" />
     <EmbeddedResource Include="..\assets\top-gun.mp4" LogicalName="top-gun.mp4" />
+    <EmbeddedResource Include="..\assets\schriften\*.ttf;..\assets\schriften\*.otf" LogicalName="schriften/%(Filename)%(Extension)" />
+    <!-- die Lizenz verlangt, dass ihr Text jeder Kopie der Schriften beiliegt -->
+    <EmbeddedResource Include="..\assets\schriften\*-OFL.txt" LogicalName="schriften-lizenz/%(Filename)%(Extension)" />
     <EmbeddedResource Include="ui\settings.html" LogicalName="ui/settings.html" />
     <EmbeddedResource Include="ui\img\*.jpg" LogicalName="ui/img/%(Filename)%(Extension)" />
   </ItemGroup>
