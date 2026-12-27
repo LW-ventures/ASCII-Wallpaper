@@ -1008,7 +1008,7 @@ void Scene(float2 p, float2 cell, out float3 col, out float glyph)
             float3 Ld = normalize(float3(-0.45, 0.65, 0.62));
             float diff = saturate(dot(nrm, Ld));
             // Reflexion als Lichtbogen nahe dem oberen Rand, dazu ein kleiner Glanzpunkt
-            float spec = pow(saturate(dot(nrm, normalize(float3(-0.35, 0.82, 0.45)))), 10.0)
+            float spec = pow(saturate(dot(nrm, normalize(float3(-0.35, 0.82, 0.45)))), 16.0)
                        + 0.5 * pow(saturate(dot(nrm, normalize(float3(-0.55, 0.45, 0.70)))), 60.0);
             float fres = pow(1.0 - nrm.z, 2.2);                        // Rand leuchtet: Outline
             // tiefes Pink unten, Magenta oben; feine Kanäle von der Spitze zum Saum
@@ -1016,14 +1016,12 @@ void Scene(float2 p, float2 cell, out float3 col, out float glyph)
             float canal = 0.82 + 0.18 * cos(atan2(u, max(wn + 0.6, 0.01)) * 9.0);
             float3 c = deep * (0.66 + 0.40 * diff) * canal + float3(0.11, 0.02, 0.09) * nrm.z   // Mitte heller, nicht durchsichtig
                      + float3(1.00, 0.36, 0.82) * fres * 0.95
-                     + float3(1.00, 0.86, 1.00) * spec * 1.6;
-            // Lichtkante: der Rand oben und vorne entlang hell, nach hinten auslaufend
-            float side = saturate(dot(normalize(q2 + 1e-4), normalize(float2(-0.35, 1.0))) * 0.5 + 0.5);
-            float edgeHi = pow(fres, 1.3) * pow(side, 2.5);
-            c += float3(1.00, 0.80, 0.98) * edgeHi * 1.1;
-            // die hellsten Stellen strahlen weiß
-            float hot = saturate(spec * 1.4 + edgeHi * 0.9 - 0.35);
-            c = lerp(c, float3(1.25, 1.25, 1.25), hot);
+                     + float3(1.00, 0.86, 1.00) * spec * 1.25;
+            // nur die äußerste Randreihe ein Stück heller
+            float rimBand = smoothstep(0.84, 0.96, r);
+            c += float3(1.00, 0.55, 0.92) * rimBand * 0.45;
+            // nur der kleine Spot ganz oben strahlt weiß
+            c = lerp(c, float3(1.25, 1.25, 1.25), saturate((spec - 0.7) * 4.0));
             // Saum: heller, gewellter Rand unten
             if (w < fr + 0.07 * bh) c = lerp(c, float3(0.98, 0.45, 0.86), 0.55);
             float lum = max(c.r, c.b);
