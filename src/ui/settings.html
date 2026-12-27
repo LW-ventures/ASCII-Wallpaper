@@ -52,6 +52,15 @@ body[data-look] .btns.mb { margin: 12px 0 14px; }
 .fold { display: grid; grid-template-rows: 0fr; visibility: hidden; opacity: 0; transition: grid-template-rows .28s cubic-bezier(.16,1,.3,1), opacity .2s, visibility 0s .28s; }
 .fold.open { grid-template-rows: 1fr; visibility: visible; opacity: 1; transition: grid-template-rows .28s cubic-bezier(.16,1,.3,1), opacity .2s, visibility 0s; }
 .fold > div { overflow: hidden; min-height: 0; }
+/* einklappbare Bereiche: Kopfzeile mit Pfeil, Inhalt klappt weich zu */
+.sh { all: unset; cursor: pointer; display: flex; align-items: center; gap: 8px; width: 100%; }
+.sh h2 { flex: none; }
+.sh .chev { display: inline-block; transition: transform .25s cubic-bezier(.16,1,.3,1); }
+section.shut .sh .chev { transform: rotate(-90deg); }
+.sbody { display: grid; grid-template-rows: 1fr; transition: grid-template-rows .3s cubic-bezier(.16,1,.3,1), opacity .2s; }
+.sbody > div { overflow: hidden; min-height: 0; }
+section.shut .sbody { grid-template-rows: 0fr; opacity: 0; visibility: hidden; transition: grid-template-rows .3s cubic-bezier(.16,1,.3,1), opacity .2s, visibility 0s .3s; }
+.quit { all: unset; cursor: pointer; display: block; }
 @media (prefers-reduced-motion: reduce) { main { scroll-behavior: auto; } * { transition: none !important; } }
 
 /* ============================== TERMINAL ============================== */
@@ -83,6 +92,17 @@ body[data-look="terminal"] main::-webkit-scrollbar-thumb { background: var(--lin
 body[data-look="terminal"] section { margin-bottom: 30px; }
 body[data-look="terminal"] h2 { font-size: 13px; font-weight: 500; color: var(--acc); margin: 0 0 12px; text-transform: lowercase; }
 body[data-look="terminal"] h2::before { content: "> "; color: var(--faint); }
+body[data-look="terminal"] .sh { margin: 0 0 12px; }
+body[data-look="terminal"] .sh h2 { margin: 0; }
+body[data-look="terminal"] .sh .chev { color: var(--faint); font-size: 11px; font-style: normal; }
+body[data-look="terminal"] .sh .chev::before { content: "\25BE"; }
+body[data-look="terminal"] .sh:hover .chev, body[data-look="terminal"] .sh:hover h2::before { color: var(--acc); }
+body[data-look="terminal"] .sh:focus-visible { outline: 1px dashed var(--dim); outline-offset: 2px; }
+body[data-look="terminal"] section.shut { margin-bottom: 14px; }
+body[data-look="terminal"] .quit { margin-top: 10px; color: var(--dim); text-transform: lowercase; }
+body[data-look="terminal"] .quit::before { content: "x "; color: var(--faint); }
+body[data-look="terminal"] .quit:hover { color: #e07a6c; }
+body[data-look="terminal"] .quit:hover::before { color: #e07a6c; }
 body[data-look="terminal"] .sub { display: none; }
 body[data-look="terminal"] .prev { height: 190px; border: 1px solid var(--line); margin-bottom: 16px; position: relative; }
 body[data-look="terminal"] .prev .pn { position: absolute; left: 12px; bottom: 10px; background: var(--bg); padding: 2px 8px; color: var(--acc); text-transform: lowercase; }
@@ -151,6 +171,14 @@ body[data-look="windows"] main::-webkit-scrollbar { width: 6px; }
 body[data-look="windows"] main::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--txt) 30%, transparent); border-radius: 3px; }
 body[data-look="windows"] section { margin-bottom: 26px; }
 body[data-look="windows"] h2 { font: 600 20px/1.3 "Segoe UI Variable Display", "Segoe UI", sans-serif; margin: 10px 0 12px; }
+body[data-look="windows"] .sh { margin: 10px 0 12px; padding: 2px 6px; margin-left: -6px; border-radius: 4px; }
+body[data-look="windows"] .sh h2 { margin: 0; }
+body[data-look="windows"] .sh .chev { font: normal 12px "Segoe Fluent Icons", "Segoe MDL2 Assets"; opacity: .7; }
+body[data-look="windows"] .sh .chev::before { content: "\E70D"; }
+body[data-look="windows"] .sh:hover { background: color-mix(in srgb, var(--txt) 6%, transparent); }
+body[data-look="windows"] section.shut { margin-bottom: 6px; }
+body[data-look="windows"] .quit { margin-top: 10px; padding: 5px 10px; margin-left: -10px; border-radius: 4px; font-size: 13px; opacity: .8; }
+body[data-look="windows"] .quit:hover { background: color-mix(in srgb, #c42b1c 18%, transparent); opacity: 1; }
 body[data-look="windows"] .sub { font-weight: 600; margin: 18px 0 8px; }
 body[data-look="windows"] .prevwrap { display: grid; grid-template-columns: 300px 1fr; gap: 22px; align-items: center; margin-bottom: 14px; }
 body[data-look="windows"] .prev { height: 160px; border-radius: 8px; border: 1px solid var(--line); }
@@ -201,6 +229,7 @@ body[data-look="terminal"] .tgl { display: none; }
     <div class="foot">
       <div><b data-version>v-</b></div>
       <div class="st" data-update>-</div>
+      <button class="quit" type="button" data-quit title="Hintergrund ausschalten und App schließen">App beenden</button>
     </div>
   </nav>
   <main data-main></main>
@@ -477,10 +506,27 @@ function build() {
   SECTIONS.forEach(s => {
     const b = el('button', '', `<i class="ni fi">${s.icon}</i>${s.name}`);
     b.dataset.s = s.id;
-    b.onclick = () => document.getElementById(s.id).scrollIntoView({ block: 'start' });
+    b.onclick = () => { const x = document.getElementById(s.id); setShut(x, false); x.scrollIntoView({ block: 'start' }); };
     nav.append(b);
   });
-  const sec = (id, name) => { const s = el('section'); s.id = id; s.append(el('h2', '', name)); main.append(s); return s; };
+  $('[data-quit]').onclick = () => send({ t: 'quit' });
+  // Bereiche lassen sich über die Kopfzeile ein- und ausklappen; das Fenster merkt sich, was zu ist
+  let shut = [];
+  try { shut = JSON.parse(localStorage.getItem('shut') || '[]'); } catch { }
+  const setShut = (x, v) => {
+    x.classList.toggle('shut', v); x._head.setAttribute('aria-expanded', String(!v));
+    shut = shut.filter(i => i !== x.id); if (v) shut.push(x.id);
+    try { localStorage.setItem('shut', JSON.stringify(shut)); } catch { }
+  };
+  const sec = (id, name) => {
+    const s = el('section'); s.id = id;
+    const head = el('button', 'sh', `<h2>${name}</h2><i class="chev"></i>`); head.type = 'button';
+    const body = el('div', 'sbody'), inner = el('div'); body.append(inner);
+    s._head = head; head.onclick = () => setShut(s, !s.classList.contains('shut'));
+    s.append(head, body); main.append(s);
+    if (shut.includes(id)) setShut(s, true);
+    return inner;
+  };
 
   // Motiv
   let s = sec('motiv', 'Motiv');

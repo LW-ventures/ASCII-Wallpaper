@@ -29,6 +29,8 @@ internal sealed class WebSettingsForm : Form, ISettingsWindow
     readonly Action<Action<Bitmap?>> _requestShot;
     readonly WebView2 _web = new() { Dock = DockStyle.Fill };
     readonly TaskCompletionSource _ready = new();
+    /// <summary>Der Knopf „App beenden“ im Fenster.</summary>
+    public event Action? QuitRequested;
     string _update = "", _monitors = "";
     bool _updateOk, _fromUi, _loaded;
 
@@ -142,6 +144,7 @@ internal sealed class WebSettingsForm : Form, ISettingsWindow
                 case "fontImport": string line = m.GetProperty("line").GetString() ?? ""; BeginInvoke(() => ImportFont(line)); break;
                 case "fontRemove": string font = m.GetProperty("id").GetString() ?? ""; BeginInvoke(() => RemoveFont(font)); break;
                 case "close": Close(); break;
+                case "quit": BeginInvoke(() => QuitRequested?.Invoke()); break;
             }
         }
         catch (Exception ex) { Log.Error("Einstellungen (Nachricht)", ex); }

@@ -264,6 +264,7 @@ internal sealed class TrayApp : ApplicationContext
             _form = WebSettingsForm.Available
                 ? new WebSettingsForm(_s, _icon, SettingsChanged, LayoutChanged, () => _ = CheckForUpdate(manual: true), ImportMotif, RemoveMotif, _renderer.RequestShot, _updText, _updOk)
                 : new SettingsForm(_s, _icon, SettingsChanged, LayoutChanged);
+            if (_form is WebSettingsForm web) web.QuitRequested += () => _sync.BeginInvoke(new Action(ExitApp));
             _form.FormClosed += (_, _) => { _form = null; _sync.BeginInvoke(async () => { await Task.Delay(3000); Memory.Trim(); }); };
         }
         if (_form.WindowState == FormWindowState.Minimized) _form.WindowState = FormWindowState.Normal;
