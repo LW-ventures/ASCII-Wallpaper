@@ -39,7 +39,9 @@ if (Test-Path $exe) {
         New-Item -ItemType Directory (Join-Path $archive $name) | Out-Null
         Copy-Item $exe (Join-Path $archive $name)
         Remove-Item "$exe.old" -ErrorAction SilentlyContinue
-        Rename-Item $exe 'AsciiWallpaper.exe.old'
+        # Läuft gerade die .old selbst (schon einmal umbenannt), ist sie gesperrt. Dann ist die
+        # AsciiWallpaper.exe frei und wird unten einfach überschrieben.
+        if (-not (Test-Path "$exe.old")) { Rename-Item $exe 'AsciiWallpaper.exe.old' }
     } else {
         Move-Item $release (Join-Path $archive $name)
     }
