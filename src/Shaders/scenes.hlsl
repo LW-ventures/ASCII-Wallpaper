@@ -1,4 +1,4 @@
-// ASCII-Hintergrund – Szenen-Shader
+﻿// ASCII-Hintergrund – Szenen-Shader
 //
 // Zwei Durchgänge:
 //   PSScene  rechnet pro Zeichenzelle Licht-Farbe (rgb) und Zeichen-Nummer (a)
@@ -906,6 +906,145 @@ void Scene(float2 p, float2 cell, out float3 col, out float glyph)
                + jitter * (0.04 + 0.055 * saturate(1.0 - lum * 3.0));
     glyph = pick(RAMP1, ramp);
     col = c * 1.62 + 0.002;
+}
+#endif
+
+#if SCENE == 7
+// ---------------------------------------------------------------- Szene 7: Quallen – komplett berechnet
+// RAMP0 Schirm "▪■" (fern, nah), RAMP1 Fäden ".:|(){}", RAMP2 Mundarme "%8", RAMP3 Meeresschnee und Plankton ".'+*"
+//
+// Lila Quallen ziehen schräg von links unten nach rechts oben über die ganze Fläche. Der Schirm zeigt in
+// Schwimmrichtung, die Fäden hängen nach links unten. Bei jedem Zusammenziehen wird der Schirm schmaler
+// und länger und die Qualle macht einen Schub. Kleine Quallen sind weiter weg: dunkler und langsamer.
+// Dahinter fast nur Schwarz, mit leisem Meeresschnee und ab und zu einem glimmenden Planktonpunkt.
+#define JF_N      64      // so viele Quallen sind unterwegs, etwa ein Drittel davon ist gleichzeitig zu sehen
+#define JF_LEN    4.0     // Länge der Fäden (in Schirmgrößen)
+#define JF_SMIN   0.017   // kleinste und größte Qualle (Anteil der Bildhöhe)
+#define JF_SMAX   0.14
+#define JF_PULSE  2.0     // Pulsschläge (Bogenmaß je Sekunde)
+
+static const float2 JF_F = float2(0.7880, -0.6157);   // Schwimmrichtung: 38° nach rechts oben
+static const float2 JF_N2 = float2(0.6157, 0.7880);   // quer dazu
+
+// Ort, Größe, Tiefe und Pulsstand der Qualle i
+void JellyAt(int i, out float2 pos, out float s, out float dep, out float k, out float ph)
+{
+    float fi = (float)i;
+    float hs = hash12(float2(fi, 14.0));
+    s = JF_SMIN + (JF_SMAX - JF_SMIN) * pow(hs, 1.6);
+    dep = saturate(0.25 + 0.75 * s / JF_SMAX);
+    ph = hash12(float2(fi, 17.0)) * 6.2832;
+    float w = Time * JF_PULSE + ph;
+    k = 0.5 - 0.5 * cos(w);                                       // 0 = entspannt, 1 = ganz zusammengezogen
+    // Tempo (0,3 + 1,1 k) mal Grundtempo, aufintegriert
+    float base = (0.4 + 0.6 * s / JF_SMAX) * s;
+    float dist = base * (0.85 * Time - 0.55 * sin(w) / JF_PULSE);
+    float aspect = CanvasSize.x / max(CanvasSize.y, 1.0);
+    float m = s * (JF_LEN + 1.5);
+    float a0 = JF_F.y - m;                                        // Strecke entlang der Richtung, die die Fläche abdeckt
+    float len = aspect * JF_F.x + 0.6157 + 2.0 * m;
+    float q = dist / len + hash12(float2(fi, 15.0));
+    float lap = floor(q);
+    float along = a0 + frac(q) * len;
+    float across = hash12(float2(fi * 3.1 + lap, 16.0)) * (aspect * JF_N2.x + JF_N2.y);
+    pos = JF_F * along + JF_N2 * across;
+}
+
+void Scene(float2 p, float2 cell, out float3 col, out float glyph)
+{
+    col = 0.0; glyph = 0.0;
+    float best = -1.0;
+    float cellP = 0.5 * (CellSize.x + CellSize.y) / max(CanvasSize.y, 1.0);
+    float h2 = hash12(cell + 0.37);
+
+    // --- Hintergrund: Meeresschnee (drei Tiefen, sinkt zellweise) und Plankton
+    [unroll] for (int L = 0; L < 3; L++)
+    {
+        float v = 0.012 + 0.014 * L;                                   // Sinktempo (Bildhöhen je Sekunde)
+        float yy = cell.y - floor(Time * v / (CellSize.y / max(CanvasSize.y, 1.0)));
+        float h = hash12(float2(cell.x + 913.0 * L, yy));
+        if (h < 0.0013)
+        {
+            float b = (0.18 + 0.14 * L) * 0.6;
+            col = float3(0.67, 0.65, 0.78) * b;
+            glyph = RAMP3.x + (L == 2 ? 1.0 : 0.0);
+            best = 0.0;
+        }
+    }
+    {
+        float2 blk = floor(cell / 24.0);
+        float per = 8.0 + 14.0 * hash12(blk + 3.3);
+        float t0 = Time + hash12(blk + 8.1) * 30.0;
+        float ep = floor(t0 / per), qq = frac(t0 / per);
+        float2 at = blk * 24.0 + floor(float2(hash12(blk + ep * 1.7), hash12(blk + ep * 2.9 + 4.0)) * 24.0);
+        if (hash12(blk + ep * 0.37 + 11.0) < 0.4 && all(abs(cell - at) < 0.5) && qq < 0.12)
+        {
+            float g = sin(qq / 0.12 * PI);
+            if (g > 0.05) { col = float3(0.35, 0.90, 0.86) * g * 0.55; glyph = RAMP3.x + (g > 0.6 ? 3.0 : 2.0); best = 0.0; }
+        }
+    }
+
+    // --- Quallen: die nächste (größte) gewinnt
+    [loop] for (int i = 0; i < JF_N; i++)
+    {
+        float2 pos; float s, dep, k, ph;
+        JellyAt(i, pos, s, dep, k, ph);
+        if (dep <= best) continue;
+        float2 d = p - pos;
+        float w = dot(d, JF_F) / s, u = dot(d, JF_N2) / s;
+        if (w < -JF_LEN - 0.6 || w > 1.0 || abs(u) > 1.2) continue;
+
+        float bw = 0.6 - 0.14 * k, bh = 0.58 + 0.17 * k, cut = -(0.42 - 0.08 * k) * bh;
+        float wn = w / bh, taper = 1.0 - 0.18 * max(0.0, -wn);
+        float r = length(float2(u / (bw * taper), wn));
+        float fr = cut - 0.05 * bh * abs(sin(u * 14.0 + Time));
+        float shade = dep * (0.85 + 0.15 * h2);
+
+        if (r < 1.0 && w > fr)
+        {
+            // Schirm: magenta, rosa Lichtfleck vorne, dunklerer Rand
+            float hl = max(0.0, 1.0 - length(float2(u / bw + 0.3, wn - 0.55)) * 1.1);
+            float3 c = lerp(float3(0.88, 0.22, 0.84), float3(1.0, 0.65, 0.96), hl * 0.9);
+            if (r > 0.82 || w < fr + 0.06) c = lerp(c, float3(0.59, 0.12, 0.63), 0.6);
+            col = c * (0.75 + 0.25 * hl) * shade * 1.4;
+            glyph = RAMP0.x + (dep > 0.5 ? 1.0 : 0.0);
+            best = dep;
+            continue;
+        }
+        if (w >= fr) continue;
+
+        // Fäden: sieben Stränge, die mittleren hell und kräftig, die äußeren schwächer
+        float len = fr - w;
+        float th = max(0.045, 0.55 * cellP / s);
+        bool hit = false;
+        [unroll] for (int q = -3; q <= 3; q++)
+        {
+            float fq = (float)q;
+            float a = len * 2.6 - Time * 2.4 + fq * 1.3 + ph;
+            float uk = fq * 0.12 * (bw / 0.5) * (1.0 + len * 0.12) + sin(a) * 0.11 * len;
+            float wid = th * (1.25 - 0.12 * abs(fq));
+            if (!hit && abs(u - uk) < wid && len < JF_LEN * (0.7 + 0.3 * hash12(float2(fq, i))))
+            {
+                float sl = cos(a) * 0.29 * len, fade = 1.0 - len / JF_LEN;
+                float strand = 1.0 - 0.22 * abs(fq);                  // Mitte 1, außen 0,34
+                float n = abs(sl) < 0.25 ? (h2 > 0.5 ? 1.0 : 2.0) : sl > 0.0 ? (h2 > 0.7 ? 6.0 : 4.0) : (h2 > 0.7 ? 5.0 : 3.0);
+                if (fade < 0.15) n = 0.0;
+                col = float3(0.88, 0.80, 1.0) * (0.35 + 0.6 * fade) * strand * shade * 1.7;
+                glyph = RAMP1.x + n;
+                best = dep;
+                hit = true;
+            }
+        }
+        if (hit) continue;
+        // Mundarme: kurz, dicht, rosa
+        float ua = sin(len * 4.0 - Time * 3.0 + ph) * 0.06;
+        if (len < 1.3 && abs(u - ua) < 0.11)
+        {
+            col = float3(0.94, 0.47, 0.90) * (0.7 * (1.0 - len / 1.3) + 0.2) * shade * 1.5;
+            glyph = RAMP2.x + (h2 > 0.5 ? 0.0 : 1.0);
+            best = dep;
+        }
+    }
 }
 #endif
 
