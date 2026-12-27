@@ -1014,7 +1014,7 @@ void Scene(float2 p, float2 cell, out float3 col, out float glyph)
             // tiefes Pink unten, Magenta oben; feine Kanäle von der Spitze zum Saum
             float3 deep = lerp(float3(0.46, 0.05, 0.40), float3(0.80, 0.13, 0.60), saturate(wn * 0.6 + 0.55));
             float canal = 0.82 + 0.18 * cos(atan2(u, max(wn + 0.6, 0.01)) * 9.0);
-            float3 c = deep * (0.48 + 0.50 * diff) * canal
+            float3 c = deep * (0.66 + 0.40 * diff) * canal + float3(0.11, 0.02, 0.09) * nrm.z   // Mitte heller, nicht durchsichtig
                      + float3(1.00, 0.36, 0.82) * fres * 0.95
                      + float3(1.00, 0.86, 1.00) * spec * 1.25;
             // Saum: heller, gewellter Rand unten
