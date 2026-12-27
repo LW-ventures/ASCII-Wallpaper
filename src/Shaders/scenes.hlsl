@@ -1017,11 +1017,6 @@ void Scene(float2 p, float2 cell, out float3 col, out float glyph)
             float3 c = deep * (0.66 + 0.40 * diff) * canal + float3(0.11, 0.02, 0.09) * nrm.z   // Mitte heller, nicht durchsichtig
                      + float3(1.00, 0.36, 0.82) * fres * 0.95
                      + float3(1.00, 0.86, 1.00) * spec * 1.25;
-            // nur die äußerste Randreihe ein Stück heller
-            float rimBand = smoothstep(0.84, 0.96, r);
-            c += float3(1.00, 0.55, 0.92) * rimBand * 0.45;
-            // nur der kleine Spot ganz oben strahlt weiß
-            c = lerp(c, float3(1.25, 1.25, 1.25), saturate((spec - 0.7) * 4.0));
             // Saum: heller, gewellter Rand unten
             if (w < fr + 0.07 * bh) c = lerp(c, float3(0.98, 0.45, 0.86), 0.55);
             float lum = max(c.r, c.b);
