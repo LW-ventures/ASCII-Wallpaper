@@ -52,7 +52,7 @@ internal static class Scenes
         // Top Gun: F-14 auf dem Flugzeugträger bei Sonnenuntergang (WanGP-Video)
         new(6, "Top Gun", new[] { ".:~+ox", ".:~+*ox%#08@", ".+*o" }, Video: true, Clock: ClockAt(84, 12)),
         // Quallen: Schirm (fern, nah), Fäden, Mundarme, Meeresschnee und Plankton – komplett berechnet
-        new(7, "Quallen", new[] { "▪■", ".:|(){}", "%8", ".'+*" }, Clock: ClockAt(88, 12)),
+        new(7, "Quallen", new[] { ".:-=+*#%@", ".:|(){}", "%8", ".'+*" }, Clock: ClockAt(88, 12)),
     };
 
     /// <summary>Motive, für die die App nur die Bewegung mitbringt; die Bilder kommen per Import dazu.</summary>

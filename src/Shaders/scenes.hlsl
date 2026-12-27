@@ -911,7 +911,7 @@ void Scene(float2 p, float2 cell, out float3 col, out float glyph)
 
 #if SCENE == 7
 // ---------------------------------------------------------------- Szene 7: Quallen – komplett berechnet
-// RAMP0 Schirm "▪■" (fern, nah), RAMP1 Fäden ".:|(){}", RAMP2 Mundarme "%8", RAMP3 Meeresschnee und Plankton ".'+*"
+// RAMP0 Schirm ".:-=+*#%@" (dünn bis dicht), RAMP1 Fäden ".:|(){}", RAMP2 Mundarme "%8", RAMP3 Meeresschnee und Plankton ".'+*"
 //
 // Lila Quallen ziehen schräg von links unten nach rechts oben über die ganze Fläche. Der Schirm zeigt in
 // Schwimmrichtung, die Fäden hängen nach links unten. Bei jedem Zusammenziehen wird der Schirm schmaler
@@ -963,7 +963,7 @@ void Scene(float2 p, float2 cell, out float3 col, out float glyph)
         float v = 0.012 + 0.014 * L;                                   // Sinktempo (Bildhöhen je Sekunde)
         float yy = cell.y - floor(Time * v / (CellSize.y / max(CanvasSize.y, 1.0)));
         float h = hash12(float2(cell.x + 913.0 * L, yy));
-        if (h < 0.0013)
+        if (h < 0.0022)
         {
             float b = (0.18 + 0.14 * L) * 0.6;
             col = float3(0.67, 0.65, 0.78) * b;
@@ -1002,12 +1002,26 @@ void Scene(float2 p, float2 cell, out float3 col, out float glyph)
 
         if (r < 1.0 && w > fr)
         {
-            // Schirm: magenta, rosa Lichtfleck vorne, dunklerer Rand
-            float hl = max(0.0, 1.0 - length(float2(u / bw + 0.3, wn - 0.55)) * 1.1);
-            float3 c = lerp(float3(0.88, 0.22, 0.84), float3(1.0, 0.65, 0.96), hl * 0.9);
-            if (r > 0.82 || w < fr + 0.06) c = lerp(c, float3(0.59, 0.12, 0.63), 0.6);
-            col = c * (0.75 + 0.25 * hl) * shade * 1.4;
-            glyph = RAMP0.x + (dep > 0.5 ? 1.0 : 0.0);
+            // Schirm als durchscheinende Kuppel: Normale aus der Lage im Schirm, Licht von vorne oben
+            float2 q2 = float2(u / (bw * taper), wn);
+            float3 nrm = float3(q2, sqrt(saturate(1.0 - dot(q2, q2))));
+            float3 Ld = normalize(float3(-0.45, 0.65, 0.62));
+            float diff = saturate(dot(nrm, Ld));
+            // Reflexion als Lichtbogen nahe dem oberen Rand, dazu ein kleiner Glanzpunkt
+            float spec = pow(saturate(dot(nrm, normalize(float3(-0.35, 0.82, 0.45)))), 16.0)
+                       + 0.5 * pow(saturate(dot(nrm, normalize(float3(-0.55, 0.45, 0.70)))), 60.0);
+            float fres = pow(1.0 - nrm.z, 2.2);                        // Rand leuchtet: Outline
+            // tiefes Pink unten, Magenta oben; feine Kanäle von der Spitze zum Saum
+            float3 deep = lerp(float3(0.46, 0.05, 0.40), float3(0.80, 0.13, 0.60), saturate(wn * 0.6 + 0.55));
+            float canal = 0.82 + 0.18 * cos(atan2(u, max(wn + 0.6, 0.01)) * 9.0);
+            float3 c = deep * (0.48 + 0.50 * diff) * canal
+                     + float3(1.00, 0.36, 0.82) * fres * 0.95
+                     + float3(1.00, 0.86, 1.00) * spec * 1.25;
+            // Saum: heller, gewellter Rand unten
+            if (w < fr + 0.07 * bh) c = lerp(c, float3(0.98, 0.45, 0.86), 0.55);
+            float lum = max(c.r, c.b);
+            col = c * shade * 1.35;
+            glyph = pick(RAMP0, saturate(lum * 0.95) * (0.6 + 0.4 * dep) + (h2 - 0.5) * 0.08);
             best = dep;
             continue;
         }
