@@ -1,4 +1,4 @@
-﻿// ASCII-Hintergrund – Szenen-Shader
+// ASCII-Hintergrund – Szenen-Shader
 //
 // Zwei Durchgänge:
 //   PSScene  rechnet pro Zeichenzelle Licht-Farbe (rgb) und Zeichen-Nummer (a)
@@ -1057,6 +1057,356 @@ void Scene(float2 p, float2 cell, out float3 col, out float glyph)
             col = float3(0.94, 0.47, 0.90) * (0.7 * (1.0 - len / 1.3) + 0.2) * shade * 1.5;
             glyph = RAMP2.x + (h2 > 0.5 ? 0.0 : 1.0);
             best = dep;
+        }
+    }
+}
+#endif
+
+#if SCENE == 8
+// ---------------------------------------------------------------- Szene 8: Winternacht – komplett berechnet
+// RAMP0 Mond und Schnee ".:-=+*#%@", RAMP1 Tannen ".:=+#%/\" (Schrägstriche für die Astspitzen), RAMP2 Flocken ".'+*", RAMP3 Sterne ".+"
+//
+// Oben rechts ein großer, heller Mond mit Hof. Unten drei Reihen sanfter Schneehügel (hinten dunkler und blauer),
+// auf denen ein paar Tannen stehen. Es schneit in drei Tiefen, die vorderste Schicht fällt vor der Landschaft.
+#define WN_R 0.15                                                  // Mondradius (Anteil der Bildhöhe)
+
+float WnHill(int L, float x)
+{
+    float fl = (float)L;
+    float base = 0.80 + 0.06 * fl;
+    float amp = 0.06 - 0.01 * fl;
+    float fq = 1.8 + 0.6 * fl;
+    float w = 0.55 * sin(x * fq + 1.7 * fl + 0.4) + 0.30 * sin(x * fq * 2.3 + 4.1 * fl + 1.0)
+            + 0.6 * (vnoise(float2(x * fq * 0.8 + 9.0 * fl, 2.0 * fl)) - 0.5);
+    return base - amp * w;
+}
+
+// Zusatz links: 0 = nichts, 1 = Hirsch auf dem hinteren Hügel, 2 = Holzhütte mit Rauch
+#ifndef WN_EXTRA
+#define WN_EXTRA 2
+#endif
+
+float WnCap(float2 q, float2 a, float2 b, float r)
+{
+    float2 pa = q - a, ba = b - a;
+    float h = saturate(dot(pa, ba) / dot(ba, ba));
+    return length(pa - ba * h) - r;
+}
+
+float WnEl(float2 q, float2 r) { return (length(q / r) - 1.0) * min(r.x, r.y); }
+
+// Hirsch im Profil, Blick nach rechts; Maße in Schulterhöhen, y nach oben. a = wie weit der Kopf gesenkt ist (Bogenmaß)
+float WnDeer(float2 q, float a, float lw)
+{
+    float d = WnEl(q - float2(0.0, 0.63), float2(0.40, 0.15));            // Rumpf
+    d = min(d, WnEl(q - float2(0.26, 0.66), float2(0.15, 0.19)));          // Brust
+    d = min(d, WnEl(q - float2(-0.30, 0.67), float2(0.15, 0.16)));         // Keule
+    d = min(d, WnCap(q, float2(0.27, 0.55), float2(0.30, 0.0), lw));       // Vorderbeine
+    d = min(d, WnCap(q, float2(0.18, 0.55), float2(0.15, 0.0), lw));
+    d = min(d, WnCap(q, float2(-0.27, 0.60), float2(-0.35, 0.30), lw * 1.5)); // Hinterbeine mit Sprunggelenk
+    d = min(d, WnCap(q, float2(-0.35, 0.30), float2(-0.30, 0.0), lw));
+    d = min(d, WnCap(q, float2(-0.37, 0.60), float2(-0.45, 0.30), lw * 1.5));
+    d = min(d, WnCap(q, float2(-0.45, 0.30), float2(-0.41, 0.0), lw));
+    d = min(d, WnCap(q, float2(-0.43, 0.76), float2(-0.47, 0.68), 0.03));  // Wedel
+    // Hals, Kopf und Geweih drehen sich um den Halsansatz
+    float2 pv = float2(0.32, 0.70);
+    float2 h = pv + mul(rot(a), q - pv);
+    d = min(d, WnCap(h, float2(0.33, 0.72), float2(0.47, 0.93), 0.085));   // Hals
+    d = min(d, WnCap(h, float2(0.45, 0.97), float2(0.68, 0.88), 0.065));   // Kopf
+    d = min(d, WnCap(h, float2(0.43, 1.01), float2(0.32, 1.07), max(0.03, lw * 0.8))); // Ohr
+    return d;
+}
+
+// Geweih (gleiche Drehung wie der Kopf), weit ausladend mit mehreren Sprossen
+float WnAntler(float2 q, float a, float lw)
+{
+    float2 pv = float2(0.32, 0.70);
+    float2 h = pv + mul(rot(a), q - pv);
+    float aw = lw * 0.8, d = 1e3;
+    [unroll] for (int s = 0; s < 2; s++)
+    {
+        float2 o = float2(-0.07 * s, 0.01 * s);                            // zweite Stange etwas dahinter
+        d = min(d, WnCap(h, o + float2(0.48, 1.00), o + float2(0.40, 1.22), aw));
+        d = min(d, WnCap(h, o + float2(0.40, 1.22), o + float2(0.26, 1.42), aw));
+        d = min(d, WnCap(h, o + float2(0.26, 1.42), o + float2(0.20, 1.62), aw));
+        d = min(d, WnCap(h, o + float2(0.46, 1.06), o + float2(0.62, 1.12), aw)); // Augsprosse nach vorn
+        d = min(d, WnCap(h, o + float2(0.40, 1.22), o + float2(0.55, 1.34), aw)); // Mittelsprosse
+        d = min(d, WnCap(h, o + float2(0.29, 1.38), o + float2(0.38, 1.56), aw)); // Krone
+        d = min(d, WnCap(h, o + float2(0.22, 1.55), o + float2(0.12, 1.66), aw));
+    }
+    return d;
+}
+
+void WnDeerDraw(float2 p, float cellP, float h2, inout float3 col, inout float glyph)
+{
+    const float S = 0.125, X0 = 0.56;
+    float2 q = float2(p.x - X0, WnHill(0, X0) + 0.02 * S - p.y) / S;
+    if (q.x < -0.7 || q.x > 0.95 || q.y < -0.05 || q.y > 1.80) return;
+    // alle 28 s senkt er für ein paar Sekunden den Kopf in den Schnee
+    float tc = fmod(Time + 9.0, 28.0);
+    float a = 1.35 * (smoothstep(0.0, 2.5, tc) - smoothstep(9.0, 11.5, tc));
+    float lw = max(0.03, 0.45 * cellP / S);
+    float d = WnDeer(q, a, lw);
+    float dA = WnAntler(q, a, lw);
+    if (dA < 0.0 && dA < d)
+    {
+        col = float3(0.80, 0.74, 0.62) * 0.85;
+        glyph = pick(RAMP0, 0.62 + 0.2 * h2);
+        return;
+    }
+    if (d > 0.0) return;
+    float e = 0.02;
+    float2 n = normalize(float2(WnDeer(q + float2(e, 0.0), a, lw) - d, WnDeer(q + float2(0.0, e), a, lw) - d) + 1e-5);
+    float rim = saturate((d + 0.9 * cellP / S) / (0.9 * cellP / S)) * saturate(dot(n, normalize(float2(0.55, 0.85))) * 1.6);
+    float3 fill = float3(0.36, 0.29, 0.23) * (0.80 + 0.20 * h2);
+    col = lerp(fill, float3(0.85, 0.86, 0.95), rim * 0.8);
+    glyph = rim > 0.35 ? pick(RAMP0, 0.60 + 0.4 * rim) : pick(float2(RAMP1.x, 6.0), 0.72 + 0.28 * h2);
+}
+
+// Blockhütte als kleines 3D-Modell, schräg von rechts vorne und leicht von oben gesehen, per Raymarching in Zeichen umgesetzt.
+// Maße in Hüttenbreiten: Wände x ±0,5, z ±0,62, Höhe 0,4; Satteldach mit First entlang z, Kamin auf der rechten Dachseite.
+static const float2 WN_RN = float2(0.604, 0.797);                       // Normale der Dachfläche (x, y), Neigung ca. 37°
+
+float WnHutSdf(float3 q, out int mat)
+{
+    float3 b = abs(q - float3(0.0, 0.2, 0.0)) - float3(0.5, 0.2, 0.62);
+    float dWall = length(max(b, 0.0)) + min(max(b.x, max(b.y, b.z)), 0.0);
+    float pl = dot(float2(abs(q.x), q.y), WN_RN) - dot(float2(0.64, 0.36), WN_RN);
+    float dRoof = max(max(pl, 0.36 - q.y), abs(q.z) - 0.74);
+    float3 c = abs(q - float3(0.24, 0.72, 0.22)) - float3(0.075, 0.24, 0.075);
+    float dChim = length(max(c, 0.0)) + min(max(c.x, max(c.y, c.z)), 0.0);
+    float d = min(dWall, min(dRoof, dChim));
+    mat = d == dChim ? 3 : d == dRoof ? (pl > -0.075 ? 2 : 1) : 0;    // 0 Wand, 1 Giebel, 2 Schnee auf dem Dach, 3 Kamin
+    return d;
+}
+
+void WnHutDraw(float2 p, float cellP, float h2, inout float3 col, inout float glyph)
+{
+    const float S = 0.10, X0 = 0.42;
+    float2 uv = float2(p.x - X0, WnHill(1, X0) + 0.03 * S - p.y) / S;
+    // Kamera: von rechts vorne (27°) und etwas von oben (10°), parallel projiziert
+    const float yaw = 0.48, pitch = 0.03;
+    float3 F = normalize(float3(-sin(yaw) * cos(pitch), -sin(pitch), cos(yaw) * cos(pitch)));
+    float3 R = normalize(cross(float3(0.0, 1.0, 0.0), F));
+    float3 U = cross(F, R);
+    float flick = 0.88 + 0.12 * vnoise(float2(Time * 3.0, 1.7)) + 0.05 * sin(Time * 11.0);
+    float3 warm = float3(1.00, 0.62, 0.24);
+
+    // warmer Schein um das Vorderfenster, auch auf dem Schnee davor
+    float3 wP = float3(0.2, 0.2, -0.62);
+    float2 wS = float2(dot(wP, R), dot(wP, U));
+    col += warm * 0.22 * flick * exp(-length(uv - wS) / 0.30);
+
+    // Rauch aus dem Kamin: steigt auf, wird breiter, zieht nach links und löst sich auf
+    float3 cP = float3(0.24, 0.97, 0.22);
+    float2 cS = float2(dot(cP, R), dot(cP, U));
+    float s = uv.y - cS.y;
+    if (s > 0.0 && s < 3.0)
+    {
+        float cx = cS.x - 0.25 * s - 0.06 * s * s + 0.07 * sin(s * 2.5 - Time * 0.7);
+        float u = (uv.x - cx) / (0.07 + 0.2 * s);
+        float puff = fbm3(float2(uv.x * 3.0 + Time * 0.12, uv.y * 2.4 - Time * 0.5));
+        float den = saturate(1.0 - u * u) * (0.35 + 0.9 * (puff - 0.35)) * saturate(1.0 - s / 2.8) * (1.0 - 0.3 * saturate(s / 2.8));
+        if (den > 0.06)
+        {
+            col = float3(0.62, 0.66, 0.78) * saturate(den * 1.8) * 0.8;
+            glyph = pick(float2(RAMP0.x, 4.0), den * 2.2);
+        }
+    }
+
+    if (abs(uv.x) > 1.2 || uv.y < -0.4 || uv.y > 1.4) return;
+    float3 ro = -F * 4.0 + R * uv.x + U * uv.y;
+    float t = 0.0, d = 1.0;
+    int mat = 0;
+    [loop] for (int i = 0; i < 48; i++)
+    {
+        d = WnHutSdf(ro + F * t, mat);
+        if (d < 0.002 || t > 8.0) break;
+        t += d;
+    }
+    if (d > 0.01) return;
+    float3 q = ro + F * t;
+    if (q.y < -0.02) return;                                               // unter dem Boden: nichts zeichnen
+    int m2;
+    const float e = 0.003;
+    float3 n = normalize(float3(
+        WnHutSdf(q + float3(e, 0, 0), m2) - WnHutSdf(q - float3(e, 0, 0), m2),
+        WnHutSdf(q + float3(0, e, 0), m2) - WnHutSdf(q - float3(0, e, 0), m2),
+        WnHutSdf(q + float3(0, 0, e), m2) - WnHutSdf(q - float3(0, 0, e), m2)));
+    float3 L = normalize(float3(0.75, 0.55, 0.2));                         // Mondlicht von rechts oben
+    float diff = saturate(dot(n, L));
+    float amb = 0.30 + 0.12 * n.y;
+
+    bool snow = mat == 2 || (mat == 3 && n.y > 0.6) || (mat == 0 && q.y < 0.05 + 0.025 * sin(q.x * 17.0 + q.z * 11.0));
+    if (snow)
+    {
+        float b = (amb + 0.55 * diff) * (0.85 + 0.3 * vnoise(q.xz * 14.0));
+        col = float3(0.80, 0.86, 1.00) * b * 0.85;
+        glyph = pick(RAMP0, 0.25 + 0.55 * b + (h2 - 0.5) * 0.10);
+        return;
+    }
+    if (mat == 3)                                                          // Kamin aus Stein
+    {
+        col = float3(0.42, 0.40, 0.42) * (amb + 0.7 * diff);
+        glyph = pick(float2(RAMP1.x, 6.0), 0.6 + 0.3 * diff);
+        return;
+    }
+    // Fenster vorne und an der rechten Seite, warm und mit Sprossenkreuz
+    float2 wq = float2(1e3, 1e3);
+    if (n.z < -0.7) wq = abs(float2(q.x - 0.2, q.y - 0.2)) / float2(0.13, 0.09);
+    if (n.x > 0.7) wq = abs(float2(q.z + 0.1, q.y - 0.2)) / float2(0.15, 0.09);
+    if (all(wq < 1.0))
+    {
+        bool bar = wq.x < 0.12 || wq.y < 0.14;
+        col = bar ? float3(0.25, 0.14, 0.07) : warm * 1.2 * flick;
+        glyph = bar ? RAMP1.x + 3.0 : pick(RAMP0, 0.9 + (h2 - 0.5) * 0.1);
+        return;
+    }
+    if (n.z < -0.7 && q.x > -0.36 && q.x < -0.14 && q.y < 0.32 && mat == 0) // Tür
+    {
+        col = float3(0.15, 0.09, 0.05) * (amb + 0.5 * diff);
+        glyph = pick(float2(RAMP1.x, 6.0), 0.55);
+        return;
+    }
+    // Holz: Balkenlagen mit dunklen Fugen, rechts vom Mond angestrahlt
+    float lg = frac(q.y / 0.08);
+    float3 wood = float3(0.46, 0.29, 0.17) * (amb + 0.85 * diff) * (lg < 0.22 ? 0.5 : 0.9 + 0.2 * h2);
+    if (n.y < -0.5) wood *= 0.4;                                            // Unterseite der Dachkante
+    col = wood * 1.45;
+    glyph = lg < 0.22 ? RAMP1.x + 2.0 : pick(float2(RAMP1.x, 6.0), 0.60 + 0.4 * saturate(diff + 0.2));
+}
+void Scene(float2 p, float2 cell, out float3 col, out float glyph)
+{
+    col = 0.0; glyph = 0.0;
+    float aspect = CanvasSize.x / max(CanvasSize.y, 1.0);
+    float cellP = 0.5 * (CellSize.x + CellSize.y) / max(CanvasSize.y, 1.0);
+    float cellH = CellSize.y / max(CanvasSize.y, 1.0), cellW = CellSize.x / max(CanvasSize.y, 1.0);
+    float h2 = hash12(cell + 0.37);
+    float2 mc = float2(aspect * 0.70, 0.25);
+    float r = length(p - mc);
+
+    // --- Himmel: leise Sterne, Mondhof, Mond
+    col = float3(0.02, 0.03, 0.06) * saturate(p.y * 1.2);
+    float hs = hash12(cell * 1.31 + 5.0);
+    if (hs < 0.0009 && r > WN_R * 1.6 && p.y < 0.62)
+    {
+        float tw = 0.5 + 0.5 * sin(Time * (0.8 + 2.0 * h2) + h2 * 40.0);
+        col = float3(0.70, 0.75, 0.95) * (0.10 + 0.16 * tw);
+        glyph = RAMP3.x + (hs < 0.00015 ? 1.0 : 0.0);
+    }
+    if (r >= WN_R)
+        col += float3(0.50, 0.58, 0.80) * 0.45 * exp(-(r - WN_R) / 0.10);
+    else
+    {
+        float2 q = (p - mc) / WN_R;
+        float nz = sqrt(saturate(1.0 - dot(q, q)));
+        float mare = smoothstep(0.42, 0.72, fbm(q * 1.8 + 4.0));
+        float crat = smoothstep(0.62, 0.80, fbm(q * 6.0 + 11.0));
+        float lum = (0.62 + 0.38 * pow(nz, 0.5)) * (1.0 - 0.32 * mare) * (1.0 - 0.18 * crat);
+        col = float3(1.00, 0.96, 0.86) * lum * 1.15;
+        glyph = pick(RAMP0, lum * 0.98 + (h2 - 0.5) * 0.06);
+    }
+
+    // --- Schneefall hinter der Landschaft (zwei ferne Schichten), vordere Schicht kommt am Schluss
+    [unroll] for (int F = 0; F < 2; F++)
+    {
+        float yy = cell.y - floor(Time * (0.022 + 0.022 * F) / cellH);
+        float dx = Time * 0.006 * (1.0 + F) + 0.015 * sin(Time * 0.5 + F * 2.0 + yy * 0.07);
+        float xx = cell.x - floor(dx / cellW);
+        if (hash12(float2(xx + 517.0 * F, yy)) < (F == 0 ? 0.016 : 0.011))
+        {
+            col = float3(0.80, 0.85, 1.00) * (0.38 + 0.22 * F);
+            glyph = RAMP2.x + (float)F;
+        }
+    }
+
+    // --- Hügel von hinten nach vorne, jede Reihe mit ihren Tannen
+    [unroll] for (int L = 0; L < 3; L++)
+    {
+        float fl = (float)L;
+        float far = 0.62 + 0.19 * fl;                                  // hinten dunkler
+        float y = WnHill(L, p.x);
+        if (p.y > y)
+        {
+            float slope = (WnHill(L, p.x + 0.01) - WnHill(L, p.x - 0.01)) / 0.02;
+            float lit = saturate(0.55 + 2.2 * slope);                 // zum Mond (rechts oben) geneigt = heller
+            float d = p.y - y;
+            float crest = exp(-d / (0.9 * cellP));                    // helle Kante oben
+            float body = 0.60 + 0.40 * exp(-d / 0.045);
+            float drift = fbm3(float2(p.x * 7.0 - p.y * 3.0 + 5.0 * fl, p.y * 45.0));   // vom Wind gezogene Rippel
+            float moonish = 0.18 * exp(-pow((p.x - mc.x) / 0.7, 2.0));
+            float3 c = float3(0.60, 0.68, 0.90) * (0.36 + 0.55 * lit + moonish) * body * (0.60 + 0.9 * drift * drift) * far
+                     + float3(0.90, 0.94, 1.00) * crest * 0.70 * far;
+            float lum = max(c.b, c.g);
+            col = c;
+            glyph = pick(RAMP0, lum * 0.80 + (h2 - 0.5) * 0.10);
+            // Glitzern: einzelne Zellen blitzen kurz auf
+            float ep = floor(Time * 0.8 + h2 * 13.0);
+            if (hash12(cell + ep * 0.173) < 0.004 * far)
+            {
+                col = float3(0.92, 0.95, 1.0) * (0.55 + 0.35 * far);
+                glyph = RAMP0.x + 5.0;
+            }
+        }
+        // Tannen: bis zu vier je Reihe, vorne größer; halb verdeckte fallen weg
+        [unroll] for (int j = 0; j < 4; j++)
+        {
+            float2 id = float2(j, L);
+            float tx0 = (0.04 + 0.92 * hash12(id + 21.0)) * aspect;
+            float sd = hash12(id + 23.0);
+            float th = (0.10 + 0.055 * fl) * (0.75 + 0.5 * sd);
+            float by = WnHill(L, tx0) + 0.06 * th;
+            if (L < 2 && WnHill(L + 1, tx0) - by < 0.25 * th) continue;
+            if (hash12(id + 29.0) < 0.35) continue;
+            float tx = (p.x - tx0) / th, ty = (by - p.y) / th;
+            if (ty < 0.0 || ty > 1.04 || abs(tx) > 0.44) continue;
+            // Fichte: schlanke Spitze, viele hängende Astlagen, unregelmäßige, je Seite verschiedene Spitzen
+            float t = saturate((ty - 0.05) / 0.95);
+            float env = 0.33 * pow(1.0 - t, 0.85) + 0.015;              // Umriss: unten breit, oben spitz
+            float side = tx > 0.0 ? 1.0 : 0.0;
+            float n = 7.0 + 3.0 * sd;                                  // Zahl der Astlagen
+            float droop = abs(tx) / max(env, 0.02) * 0.55;             // Astspitzen hängen nach unten
+            float ph = frac(t * n + droop + vnoise(float2(t * n * 0.7, side * 9.0 + sd * 40.0)) * 0.5);
+            float tier = 0.62 + 0.38 * (1.0 - ph);                     // jede Lage unten am breitesten
+            float jag = 0.78 + 0.40 * vnoise(float2(ty * 46.0, side * 5.0 + fl * 11.0 + sd * 31.0));
+            float wEdge = env * tier * jag;
+            bool trunk = ty < 0.07 && abs(tx) < 0.022;
+            bool crown = ty > 0.04 && abs(tx) < wEdge;
+            if (!(trunk || crown)) continue;
+            // Schnee liegt oben auf den Astlagen in Klumpen, zur Mondseite hin mehr
+            float clump = vnoise(float2(tx * 34.0 + sd * 17.0, ty * 30.0));
+            float snow = crown && ph > 0.55 && clump > 0.50 - 0.20 * side ? 1.0 : 0.0;
+            float edge = saturate(1.0 - (wEdge - abs(tx)) / 0.05);    // Kante zum Mond hin angestrahlt
+            float lumN = 0.30 + 0.20 * clump + 0.35 * edge * side + 0.15 * (1.0 - ph);
+            float3 c = float3(0.16, 0.34, 0.33) * lumN * 1.3 * far;
+            if (snow > 0.0)
+            {
+                c = float3(0.85, 0.90, 1.00) * (0.65 + 0.35 * side) * far;
+                glyph = pick(RAMP0, 0.55 + 0.30 * clump + 0.15 * side);
+            }
+            else if (crown && edge > 0.55 && ph < 0.55) glyph = RAMP1.x + 6.0 + side;   // hängende Astspitzen: links Schrägstrich, rechts umgekehrt
+            else
+                glyph = pick(float2(RAMP1.x, 6.0), 0.45 + lumN * 0.6 + (h2 - 0.5) * 0.15);
+            if (trunk && !crown) { c = float3(0.10, 0.08, 0.07) * far; glyph = RAMP1.x + 3.0; }
+            col = c;
+        }
+#if WN_EXTRA == 1
+        if (L == 0) WnDeerDraw(p, cellP, h2, col, glyph);
+#elif WN_EXTRA == 2
+        if (L == 1) WnHutDraw(p, cellP, h2, col, glyph);
+#endif
+    }
+
+    // --- vorderste Flocken, vor allem
+    {
+        float yy = cell.y - floor(Time * 0.07 / cellH);
+        float dx = Time * 0.02 + 0.03 * sin(Time * 0.7 + yy * 0.05);
+        float xx = cell.x - floor(dx / cellW);
+        float hf = hash12(float2(xx + 1999.0, yy));
+        if (hf < 0.0075)
+        {
+            col = float3(0.95, 0.97, 1.0) * 1.15;
+            glyph = RAMP2.x + 3.0;
         }
     }
 }

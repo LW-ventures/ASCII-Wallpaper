@@ -1,4 +1,4 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 using Microsoft.Win32;
 
 namespace AsciiWallpaper;
@@ -53,6 +53,8 @@ internal static class Scenes
         new(6, "Top Gun", new[] { ".:~+ox", ".:~+*ox%#08@", ".+*o" }, Video: true, Clock: ClockAt(84, 12)),
         // Quallen: Schirm (fern, nah), Fäden, Mundarme, Meeresschnee und Plankton – komplett berechnet
         new(7, "Quallen", new[] { ".:-=+*#%@", ".:|(){}", "%8", ".'+*" }, Clock: ClockAt(88, 12)),
+        // Winternacht: Mond, Schneehügel mit ein paar Tannen, Schneefall – komplett berechnet
+        new(8, "Winternacht", new[] { ".:-=+*#%@", ".:=+#%/\\", ".'+*", ".+" }, Clock: ClockAt(88, 12)),
     };
 
     /// <summary>Motive, für die die App nur die Bewegung mitbringt; die Bilder kommen per Import dazu.</summary>

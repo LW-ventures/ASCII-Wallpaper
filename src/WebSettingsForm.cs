@@ -430,7 +430,7 @@ internal sealed class WebSettingsForm : Form, ISettingsWindow
                 ? Host + "img/top-gun.jpg"
                 : x.Imported
                     ? $"{Host}{MotifImg}{x.Id}.jpg?v={Motif.Version}"
-                    : Host + "img/" + (x.Id switch { 3 => "koi", 4 => "miami", 7 => "quallen", _ => "brandung" }) + ".jpg",
+                    : Host + "img/" + (x.Id switch { 3 => "koi", 4 => "miami", 7 => "quallen", 8 => "winternacht", _ => "brandung" }) + ".jpg",
             imported = x.Imported,
             pos = x.Id == 3 ? "75% 50%" : x.Imported ? "12% 50%" : "",
         });

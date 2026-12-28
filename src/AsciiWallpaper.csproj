@@ -15,7 +15,7 @@
     <AssemblyTitle>ASCII-Hintergrund</AssemblyTitle>
     <!-- Gilt nur für Test-Builds, Releases nehmen die Version aus dem Tag. Hier steht die letzte Release: So ersetzt
          das Auto-Update den Test-Build nicht sofort, die nächste Release bekommt er aber. -->
-    <Version>1.7.1</Version>
+    <Version>1.8.0</Version>
     <SatelliteResourceLanguages>de</SatelliteResourceLanguages>
     <NoWarn>$(NoWarn);WFO5001;WFO5002;CA1416</NoWarn>
   </PropertyGroup>
